@@ -1,0 +1,163 @@
+import { contribute, defineFacet, plugin, Translations } from "@earendil-works/pi-roam/v1";
+import { PageConnection, pageHold, useHeld, useMe, useRegistry } from "@earendil-works/pi-roam/v1/web";
+import { preferenceSection } from "@earendil-works/pi-roam/v1/web/preferences";
+import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
+import { useLayoutEffect, useSyncExternalStore } from "react";
+import { libraryId } from "./commands/consent.ts";
+
+import { AccessPanel, AccessSettings, CommandControls } from "./commands/web.tsx";
+import type { VoiceActivity } from "./duck.ts";
+import { useDucking, useRequestedSettings, useSharedOutput } from "./duck-setting.ts";
+import { Mini, Music } from "./music.tsx";
+import { MediaBridge } from "./now-playing.tsx";
+import { AudioClients, AudioSource, Inbox, serveInbox } from "./output-registry.ts";
+
+import { Player } from "./player.ts";
+import { messages, music } from "./plugin.ts";
+import { providers as cloud } from "./providers/cloud/index.ts";
+import { Memory, RememberContext, useMemory } from "./providers/cloud/remember.tsx";
+import { providers as servers } from "./providers/servers/index.ts";
+
+const providers = [...cloud, ...servers];
+function Note() {
+	return (
+		<svg
+			aria-hidden="true"
+			viewBox="0 0 24 24"
+			width="18"
+			height="18"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="2"
+		>
+			<circle cx="5" cy="18" r="3" />
+			<circle cx="17" cy="15" r="3" />
+			<path d="M8 18V6l12-3v12" />
+		</svg>
+	);
+}
+
+export default defineFacet((host, self) => {
+	const player = new Player();
+	const panel = new AccessPanel();
+	const memory = new Memory(player);
+	const key = Object.freeze({});
+	const portFor = serveInbox(host);
+	self.contribute(AudioClients, key);
+	pageHold(self, function SharedOutput() {
+		const person = usePerson();
+		const port = portFor(useRegistry(Inbox));
+		const connected = useRegistry(PageConnection) === "connected";
+		const source = useHeld(AudioSource, person && port ? {} : undefined, ["allowed"]);
+		const allowed = connected && source.kind === "ready" && source.held.data.allowed;
+		useLayoutEffect(() => {
+			if (!person || !port || !allowed) return;
+			return player.bindPort(person, (receiver, permission) => port.client(key, receiver, permission));
+		}, [person, port, allowed]);
+		return null;
+	});
+	const registry = plugin("badlogic.voice").registry<VoiceActivity, VoiceActivity | undefined>("activity", {
+		version: 1,
+	});
+	pageHold(self, function SpeechActivity() {
+		const value = useRegistry(registry);
+		useLayoutEffect(() => {
+			player.speech.activity(value);
+		}, [value]);
+		useLayoutEffect(() => () => player.speech.activity(undefined), []);
+		return null;
+	});
+	function end() {
+		memory.reset();
+		player.disconnect();
+	}
+	contribute(host, music.id("lifetime"), (live) => {
+		live.open(
+			async () => {
+				window.addEventListener("pagehide", end);
+				window.addEventListener("focus", player.lifecycle);
+				window.addEventListener("pageshow", player.lifecycle);
+				document.addEventListener("visibilitychange", player.lifecycle);
+				return player;
+			},
+			() => {
+				window.removeEventListener("pagehide", end);
+				window.removeEventListener("focus", player.lifecycle);
+				window.removeEventListener("pageshow", player.lifecycle);
+				document.removeEventListener("visibilitychange", player.lifecycle);
+				end();
+			},
+		);
+	});
+	function usePerson() {
+		const me = useMe();
+		const id = me?.kind === "person" ? me.person : undefined;
+		useLayoutEffect(() => {
+			if ((memory.person && memory.person !== id) || (player.library && (!id || !player.belongsTo(id)))) end();
+		}, [id]);
+		return id;
+	}
+	pageHold(self, function NowPlayingSession() {
+		const person = usePerson();
+		return person ? <MediaBridge key={person} player={player} person={person} /> : null;
+	});
+	function Settings() {
+		const person = usePerson();
+		return person ? <Editor key={person} person={person} /> : null;
+	}
+	function Editor({ person }: { person: string }) {
+		const state = useMemory(memory, person);
+		useSyncExternalStore(player.subscribe, player.snapshot);
+		useRequestedSettings(
+			player,
+			person,
+			player.library?.remembered && memory.person === person ? libraryId(memory.value) : undefined,
+		);
+		return (
+			<RememberContext.Provider value={state}>
+				<Music
+					player={player}
+					person={person}
+					providers={providers}
+					access={<AccessSettings panel={panel} person={person} />}
+				/>
+			</RememberContext.Provider>
+		);
+	}
+	function Strip({ where }: ComposerButtonProps) {
+		const person = usePerson();
+		return person ? <StripFor key={person} person={person} where={where} /> : null;
+	}
+	function StripFor({ person, where }: { person: string; where: ComposerButtonProps["where"] }) {
+		useMemory(memory, person);
+		const ducking = useDucking(player, person);
+		useSharedOutput(player, person);
+
+		useRequestedSettings(
+			player,
+			person,
+			player.library?.remembered && memory.person === person ? libraryId(memory.value) : undefined,
+		);
+		if (!ducking.ready || !person || !player.belongsTo(person) || !player.library?.tracks.length) return null;
+		return (
+			<>
+				<Mini player={player} person={person} icon={<Note />} />
+				{where.session && where.conversation !== undefined && (
+					<CommandControls
+						panel={panel}
+						key={`${person}:${player.generation}`}
+						person={person}
+						library={player.library.remembered && memory.person === person ? libraryId(memory.value) : undefined}
+						revokeAccess={player.revokeAccess}
+						control={player.control}
+						session={where.session}
+						conversation={where.conversation}
+					/>
+				)}
+			</>
+		);
+	}
+	preferenceSection(self, { name: "music", title: messages.message("section"), icon: Note, component: Settings });
+	composerPart(self, { slot: "controls", part: music.id("player"), component: Strip });
+	self.contribute(Translations, messages.translations);
+});

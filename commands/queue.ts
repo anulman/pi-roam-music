@@ -1,0 +1,91 @@
+import { checkValue, type Static } from "@earendil-works/pi-roam/v1";
+import type { Grant } from "./access.ts";
+import { type Command, Control, type Reply, type Request } from "./contract.ts";
+
+export function personal(persons: readonly string[], person: string) {
+	return persons.length === 1 && persons[0] === person;
+}
+
+type Pending = {
+	id: string;
+	command: Static<typeof Command>;
+	taken: boolean;
+	until: number;
+	finish: (reply: Reply | boolean) => void;
+};
+type Channel = { allowed: () => boolean; notify: (id: string) => void; pending?: Pending; grant: Grant };
+
+function post(receiver: Channel, command: Static<typeof Command>, signal?: AbortSignal) {
+	return new Promise<Reply | boolean>((resolve) => {
+		const id = crypto.randomUUID();
+		const cancel = () => finish(false);
+		const timer = setTimeout(cancel, 4000);
+		function finish(value: Reply | boolean) {
+			if (receiver.pending?.id !== id) return;
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", cancel);
+			delete receiver.pending;
+			resolve(value);
+		}
+		receiver.pending = { id, command, taken: false, until: performance.now() + 4000, finish };
+		signal?.addEventListener("abort", cancel, { once: true });
+		receiver.notify(id);
+	});
+}
+
+export function channels() {
+	const active = new Map<string, Channel>();
+	return {
+		has: (key: string) => active.has(key),
+		connect(key: string, allowed: () => boolean, notify: (id: string) => void, grant: Grant) {
+			if (active.has(key) || !allowed()) return;
+			const receiver: Channel = { allowed, notify, grant };
+			active.set(key, receiver);
+			function pending(id: string) {
+				const item = receiver.pending;
+				if (!item || item.id !== id) return;
+				if (!allowed() || performance.now() >= item.until) {
+					item.finish(false);
+					return;
+				}
+				return item;
+			}
+			return {
+				take(id: string) {
+					const item = pending(id);
+					if (!item || item.taken) return null;
+					item.taken = true;
+					if (!checkValue(Control, item.command)) item.finish(true);
+					return item.command;
+				},
+				reply(id: string, value: Reply) {
+					const item = pending(id);
+					if (!item?.taken) return false;
+					item.finish(receiver.grant.project(item.command as Request, value));
+					return true;
+				},
+				close() {
+					if (active.get(key) !== receiver) return;
+					active.delete(key);
+					receiver.pending?.finish(false);
+				},
+			};
+		},
+		async dispatch(key: string, command: Static<typeof Control>, signal?: AbortSignal) {
+			const receiver = active.get(key);
+			if (!receiver?.allowed() || receiver.pending || signal?.aborted) return false;
+			if (command.query !== undefined && (command.cmd !== "play" || !command.query.trim())) return false;
+			return (await post(receiver, command, signal)) === true;
+		},
+		async request(key: string, command: Request, signal?: AbortSignal): Promise<Reply> {
+			const receiver = active.get(key);
+			if (!receiver?.allowed()) return { error: "not_shared" };
+			if (signal?.aborted) return { error: "unavailable" };
+			if (receiver.pending) return { error: "busy" };
+			const prepared = receiver.grant.prepare(command);
+			if ("error" in prepared) return prepared;
+			const reply = await post(receiver, prepared, signal);
+			return typeof reply === "boolean" ? { error: "unconfirmed" } : reply;
+		},
+	};
+}

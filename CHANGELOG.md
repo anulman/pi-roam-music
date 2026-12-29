@@ -1,0 +1,89 @@
+# Changes
+
+## [0.10.0]
+
+Share playback through an independently verified Audio installation with explicit provider and client approval. Keep manual playback available without Audio. The preference, library, queue and chat grant formats are unchanged.
+
+## [0.9.1] — foreground cue retry
+
+- A new foreground play request can start a track cued in the background without reloading it. Returning alone never starts the cue. A real playback denial still needs a tap. No change to hidden playback admission or automatic succession.
+
+## [0.9.0] — shared mixer
+
+- Use mixer gain for startup and speech changes on compatible shared tracks. Preserve legacy quiet control when unavailable. No change to privacy preferences, composer, browser fallback, transport or playback permission.
+
+## [0.8.1]
+
+The Music note sits to the left of Voice on paired installs. Lock screen controls, speech ducking and shared preparation default on where supported. Existing Off choices stay off. Voice playback adjustments are grouped in Music settings. Library connections and agent access still require permission. A background media Pause is identified on return. Paired Pi Audio releases can retain a briefly interrupted shared track while the system restores active duplex output.
+
+## [0.8.0]
+
+Now Playing shows track tags, elapsed time, duration and a seek control. Tap the note beside the microphone for a floating player and queue. Chat permissions live in Settings → Music. Lock screen metadata and controls are optional and off by default.
+
+## [0.7.2]
+
+Use optional Pi Audio as the only coordinator for shared output. Missing plugins leave ordinary Music usable. Stored preparation and ducking choices are independent. No change to grants, library or queue storage.
+
+## [0.7.1] — unreleased experiment
+
+Restore opt-in Voice playback and same-element browser preparation for the private paired build. Keep native Voice Activity ducking, saved queue and permissions. No tracks play on preparation.
+
+## [0.7.0]
+
+Use Voice’s native activity registry for ducking. Music plays independently, without a shared decoder, gesture hook, silent preparation or custom page events. Keep saved queue, preferences and consent. If the browser blocks playback, tap Play on the selected track.
+
+## [0.6.4]
+
+Respect possible native pauses during Voice’s optional duplex trial. Do not automatically wake a suspended browser audio graph when duplex was observed during the switch. Music does not change audio session policy.
+
+## [0.6.3]
+
+Hold existing shared and browser output across brief app switches. Limit wake attempts to an observed return, report the actual route, preserve the held cue and never automatically press Play. Protect paused, interrupted and expired routes from stale track-end events.
+
+## [0.6.2]
+
+Keep the opted-in Voice handoff during same-person Dropbox restoration. A trusted Voice start also prepares a browser player with at most 125 ms of local silence, paused as soon as playback begins. Reuse it on an authorized foreground request when shared decoding is unsuitable. Distinguish size, format, browser denial and interruption locally.
+
+## [0.6.1]
+
+Allow a short-lived owner request to enable shared output once for the specified person on their remembered Dropbox browser. No default change or automatic Voice or playback start.
+
+## [0.6.0]
+
+Remember encrypted Dropbox queues in the same browser, including duplicates and a best-effort paused playhead. Never autoplay after restore. Add opt-in shared Voice output for bounded FLAC and PCM WAV playback with explicit browser fallback.
+
+## [0.5.3]
+
+Wait briefly for system audio on an interrupted graph behind still-playing media. Distinguish browser pauses, suspended output, playback denial and interrupted output. Stop waiting on pause, timeout, position drift or track end; never force playback or advance on an interrupted end.
+
+## [0.5.2]
+
+Cold background starts cue the requested track without opening a music graph or starting playback. Return to the same tab and tap Play. Reuse a previously playing element for safe same-library queue replacements. Report needsTap on blocked cues; no automatic retries.
+
+## [0.5.1]
+
+Remember the speech ducking switch per person and browser, show saved versus active state and distinguish browser playback denial from audio route interruption. Support one-time, person-scoped setup on explicit request.
+
+## [0.5.0]
+
+One explicit grant for playback, search, metadata and queue editing. Optional browser restore for one chat and remembered Dropbox connection with durable limits and revocation. Natural queue advances reuse the audio element and prefetch one selected successor. App switches can wake suspended Web Audio without replaying media. Blocked starts and stalled loads now show Play or Retry.
+
+## [0.4.0]
+
+Optional speech ducking for a compatible Pi Speech Activity v1 publisher. Music reduces its gain rather than sending transport commands. Settings checks support and explains how to switch when needed. Explicit Talk during loading still cancels the pending start.
+
+## [0.3.0]
+
+Optional encrypted Dropbox restore with read-only offline refresh, retry, disconnect and forget. Refresh a populated library without losing surviving queue entries. Browser pauses now invalidate delayed starts. No automatic playback, pairing or metadata consent.
+
+## [0.2.0]
+
+Search and refine the connected library, inspect matches, and build a queue in any order. Selecting one track now plays only that track. Manual pauses and Talk survive queue navigation. Search and queue tools require a second, revocable opt-in to share limited metadata.
+
+## [0.1.1]
+
+Dropbox now opens the app folder without a path. An empty library can refresh after you add audio. Do not use a Full Dropbox app key.
+
+## [0.1.0]
+
+Local and remote library setup, in-tab playback and composer controls.

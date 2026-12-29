@@ -1,0 +1,480 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
+import { MyPreferences } from "@earendil-works/pi-roam/v1/preferences";
+import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
+import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import {
+	callAnswer,
+	owner,
+	person,
+	TEST_MODEL_PROVIDER,
+	testModelProvider,
+	testServer,
+	thingsStore,
+} from "@earendil-works/pi-roam/v1/testing";
+import { remembered } from "../plugin.ts";
+import { Grant, parseReply } from "./access.ts";
+import { MusicPermissions, MusicReceiver, MusicSender } from "./contract.ts";
+import { channels } from "./queue.ts";
+
+import { pairingSlot } from "./slot.ts";
+
+test("another composer immediately takes exclusive control; stale cleanup cannot release it", () => {
+	const slot = pairingSlot();
+	let revoked = false;
+	slot.acquire("one", () => {
+		revoked = true;
+	});
+	slot.acquire("two", () => {});
+	assert.ok(revoked);
+	slot.release("one");
+	assert.ok(slot.owns("two"));
+	assert.ok(!slot.owns("one"));
+	slot.release("two");
+	assert.ok(!slot.owns("two"));
+});
+
+test("ephemeral command: no fanout, replay, concurrent sends, or revoked delivery", async () => {
+	const broker = channels();
+	const command = { cmd: "play", query: "synthetic" };
+	assert.equal(await broker.dispatch("a", command), false);
+	let id = "",
+		allowed = true;
+	const player = broker.connect(
+		"a",
+		() => allowed,
+		(value) => {
+			id = value;
+		},
+		new Grant(),
+	);
+	assert.equal(
+		broker.connect(
+			"a",
+			() => true,
+			() => {},
+			new Grant(),
+		),
+		undefined,
+	);
+	const sent = broker.dispatch("a", command);
+	assert.equal(await broker.dispatch("a", command), false);
+	assert.equal(player.take("wrong"), null);
+	assert.deepEqual(player.take(id), command);
+	assert.equal(await sent, true);
+	assert.equal(player.take(id), null);
+	const abort = new AbortController();
+	const aborted = broker.dispatch("a", command, abort.signal);
+	abort.abort();
+	assert.equal(await aborted, false);
+	assert.equal(player.take(id), null);
+	const revoked = broker.dispatch("a", command);
+	allowed = false;
+	assert.equal(player.take(id), null);
+	assert.equal(await revoked, false);
+	allowed = true;
+	const closed = broker.dispatch("a", command);
+	player.close();
+	assert.equal(await closed, false);
+	assert.equal(player.take(id), null);
+});
+
+test(
+	"Roam server: exact conversation, session and principal; revoke when Pi is shared",
+	{ timeout: 60000 },
+	async (t) => {
+		const server = await testServer({ plugins: [process.env.MUSIC_PLUGIN ?? process.cwd()] }, ctx);
+		t.after(() => server.close(ctx));
+		const user = await owner(server, ctx);
+		const browser = await server.client(user, ctx);
+		const session = await sessionFor(server, user);
+		const worker = await server.client({ kind: "worker", session }, ctx);
+		const other = await server.client({ kind: "worker", session: crypto.randomUUID() }, ctx);
+		const params = { session, conversation: "1", tab: crypto.randomUUID() };
+		const dispatch = (client, conversation = "1") =>
+			client.root(async (c) => (await c.get(MusicSender, { conversation })).dispatch({ cmd: "pause" }, c), ctx);
+		await assert.rejects(dispatch(browser));
+		await assert.rejects(worker.root(async (c) => c.get(MusicReceiver, params), ctx));
+		assert.equal(await dispatch(worker), false);
+		await browser.root(async (c) => {
+			const receiver = await c.get(MusicReceiver, params);
+			assert.equal(await dispatch(worker), false);
+			assert.equal(await receiver.enable({}, c), true);
+			assert.equal(await dispatch(other), false);
+			assert.equal(await dispatch(worker, "2"), false);
+			const sent = dispatch(worker);
+			for (let i = 0; i < 100 && !receiver.pending.value; i++) await new Promise((r) => setTimeout(r, 10));
+			const id = receiver.pending.value;
+			assert.ok(id);
+			assert.deepEqual(await receiver.take({ id }, c), { cmd: "pause" });
+			assert.equal(await sent, true);
+			assert.equal(await receiver.take({ id }, c), null);
+			const pi = (await thingsStore(server.host, ctx)).pi;
+			const { workspace } = await server.host.root(
+				async (root) =>
+					makeWorkspace(
+						await root.get(Things, {}),
+						SessionWorkspace,
+						{
+							workspace: pi,
+							by: { kind: "person", person: user.person },
+							name: "Unrelated session",
+							input: {},
+						},
+						root,
+					),
+				ctx,
+			);
+			const additional = await person(server, { name: "Additional", in: [workspace] }, ctx);
+			const guest = await server.client(additional, ctx);
+			await assert.rejects(guest.root(async (g) => g.get(MusicReceiver, params), ctx));
+			await new Promise((r) => setTimeout(r, 150));
+			assert.equal(await dispatch(worker), false);
+			await assert.rejects(
+				browser.root(async (c) => c.get(MusicReceiver, { ...params, tab: crypto.randomUUID() }), ctx),
+			);
+		}, ctx);
+	},
+);
+
+test("a real Roam worker dispatches a scripted personal command", { timeout: 60000 }, async (t) => {
+	const server = await testServer({ plugins: [process.env.MUSIC_PLUGIN ?? process.cwd(), TEST_MODEL_PROVIDER] }, ctx);
+	t.after(() => server.close(ctx));
+	const by = await owner(server, ctx);
+	const pi = (await thingsStore(server.host, ctx)).pi;
+	const provider = await testModelProvider(
+		server,
+		{
+			workspace: pi,
+			by,
+			script: [
+				callAnswer("speech_music", { cmd: "pause" }),
+				callAnswer("codemode", {
+					code: `const found=await tools.music__search({text:"aura",sort:"title"}); const edited=await tools.music__queue({cmd:"replace",ids:found.entries.map(e=>e.id).reverse()});return await tools.music__queue({cmd:"inspect"})`,
+				}),
+				"done",
+			],
+		},
+		ctx,
+	);
+	const { workspace: session } = await server.host.root(
+		async (c) =>
+			makeWorkspace(
+				await c.get(Things, {}),
+				SessionWorkspace,
+				{
+					workspace: pi,
+					by: { kind: "person", person: by.person },
+					name: "Personal",
+					input: { model: { provider, model: "faux-1", thinking: "off" } },
+				},
+				c,
+			),
+		ctx,
+	);
+	const browser = await server.client(by, ctx);
+	await browser.root(async (c) => {
+		const receiver = await c.get(MusicReceiver, { session, conversation: "1", tab: crypto.randomUUID() });
+		assert.equal(await receiver.enable({}, c), true);
+		await server.host.root(
+			async (c) =>
+				(await c.get(SessionControl, { session })).send({ text: "Pause", author: by, requestId: "test" }, c),
+			ctx,
+		);
+		for (let i = 0; i < 120 && !receiver.pending.value; i++) await new Promise((r) => setTimeout(r, 50));
+		assert.deepEqual(server.errors, []);
+		assert.ok(receiver.pending.value);
+		let last = receiver.pending.value;
+		assert.deepEqual(await receiver.take({ id: last }, c), { cmd: "pause" });
+		const page = fixture(2);
+		for (const [command, response] of [
+			[{ cmd: "search", search: { text: "aura", sort: "title" } }, page],
+			[{ cmd: "replace", ids: page.entries.map((e) => e.id).reverse() }, state],
+			[
+				{ cmd: "inspect" },
+				{
+					...state,
+					offset: 0,
+					entries: page.entries
+						.slice()
+						.reverse()
+						.map((e, position) => ({ ...e, position })),
+				},
+			],
+		]) {
+			for (let i = 0; i < 100 && receiver.pending.value === last; i++) await new Promise((r) => setTimeout(r, 50));
+			assert.notEqual(receiver.pending.value, last, JSON.stringify(command));
+			last = receiver.pending.value;
+			assert.deepEqual(await receiver.take({ id: last }, c), command);
+			assert.equal(await receiver.reply({ id: last, value: response }, c), true);
+		}
+		assert.deepEqual(server.errors, []);
+	}, ctx);
+});
+const state = { revision: 151, total: 2, phase: "idle", current: -1 };
+const find = { cmd: "search", search: { text: "aura" } };
+function fixture(size = 2) {
+	const entries = Array.from({ length: size }, (_, i) => ({ id: crypto.randomUUID(), title: `Aura ${i}` }));
+	return { total: size, offset: 0, entries, facets: { artist: [], album: [], type: [], directory: [] } };
+}
+
+test("invalid and sensitive player responses never become tool metadata", () => {
+	for (const text of [
+		"/fixture/anon/private",
+		"C:\\Fixture\\Anon",
+		"https://site.invalid/a",
+		"Bearer sample",
+		"token=sensitive",
+		"sk-synthetic_token",
+		"<input>",
+	]) {
+		const page = fixture();
+		page.entries[0].title = text;
+		page.entries[1].artist = "AC/DC";
+		page.facets.artist = [{ count: 1, value: text }];
+		const result = parseReply(find, JSON.stringify(page));
+		assert.equal(result.entries[0].title, "[hidden]");
+		assert.equal(result.entries[1].artist, "AC/DC");
+		assert.equal(result.facets.artist[0].value, "[hidden]");
+	}
+	assert.deepEqual(parseReply(find, JSON.stringify({ ...fixture(), extra: "test" })), { error: "invalid" });
+	assert.deepEqual(parseReply(find, JSON.stringify(fixture(21))), { error: "invalid" });
+	assert.deepEqual(parseReply({ cmd: "clear", revision: 2 }, JSON.stringify(fixture())), { error: "invalid" });
+	assert.deepEqual(parseReply(find, "malformed"), { error: "invalid" });
+});
+
+test("unified consent, live revoke, cross-scope ids and stale revisions", async () => {
+	const broker = channels();
+	let id = "";
+	assert.deepEqual(await broker.request("a", find), { error: "not_shared" });
+	const connect = () =>
+		broker.connect(
+			"a",
+			() => true,
+			(v) => {
+				id = v;
+			},
+			new Grant(),
+		);
+	let player = connect();
+	assert.deepEqual(await broker.request("b", find), { error: "not_shared" });
+	const sent = broker.request("a", find);
+	assert.equal(player.reply(id, fixture()), false);
+	assert.deepEqual(player.take(id), find);
+	const page = fixture(),
+		raw = page.entries[0].id;
+	assert.equal(player.reply(id, page), true);
+	assert.equal(player.reply(id, page), false);
+	const handle = (await sent).entries[0].id;
+	assert.notEqual(handle, raw);
+	const edit = { cmd: "replace", ids: [handle] };
+	const pending = broker.request("a", edit);
+	assert.deepEqual(player.take(id), { cmd: "replace", ids: [raw] });
+	assert.equal(player.reply(id, state), true);
+	assert.deepEqual(await pending, state);
+	assert.deepEqual(await broker.request("a", { cmd: "start", revision: 99 }), { error: "stale" });
+	const revoked = broker.request("a", { cmd: "inspect" });
+	player.take(id);
+	player.close();
+	assert.equal(player.reply(id, state), false);
+	assert.deepEqual(await revoked, { error: "unconfirmed" });
+	player = connect();
+	assert.deepEqual(await broker.request("a", edit), { error: "stale" });
+	assert.deepEqual(await broker.request("a", { cmd: "start", revision: 151 }), { error: "stale" });
+	player.close();
+});
+
+test("bounded requests and distinct track budget", () => {
+	const grant = new Grant();
+	for (let i = 0; i < 5; i++) assert.equal(grant.project(find, fixture(20)).entries.length, 20);
+	assert.deepEqual(grant.prepare(find), { error: "budget" });
+	const other = new Grant();
+	for (let i = 0; i < 24; i++) assert.deepEqual(other.prepare(find), find);
+	assert.deepEqual(other.prepare(find), { error: "budget" });
+});
+async function sessionFor(server, user) {
+	const pi = (await thingsStore(server.host, ctx)).pi;
+	const { workspace } = await server.host.root(
+		async (c) =>
+			makeWorkspace(
+				await c.get(Things, {}),
+				SessionWorkspace,
+				{ workspace: pi, by: { kind: "person", person: user.person }, name: "Synthetic controls", input: {} },
+				c,
+			),
+		ctx,
+	);
+	return workspace;
+}
+
+function receipt() {
+	return { id: crypto.randomUUID(), browser: crypto.randomUUID(), library: crypto.randomUUID() };
+}
+
+async function contextFor(t) {
+	let server = await testServer({ plugins: [process.env.MUSIC_PLUGIN ?? process.cwd()] }, ctx);
+	t.after(() => server.close(ctx));
+	const user = await owner(server, ctx);
+	const session = await sessionFor(server, user);
+	const params = { session, conversation: "1", tab: crypto.randomUUID() };
+	const saved = receipt();
+	let browser = await server.client(user, ctx);
+	let worker = await server.client({ kind: "worker", session }, ctx);
+	const preference = async (library) =>
+		browser.root(
+			async (c) =>
+				(await c.get(MyPreferences, { key: remembered.name })).set(
+					{ version: 1, value: library ? `${library}.test.only` : "" },
+					c,
+				),
+			ctx,
+		);
+	await preference(saved.library);
+	return {
+		saved,
+		session,
+		user,
+		params,
+		preference,
+		get server() {
+			return server;
+		},
+		get browser() {
+			return browser;
+		},
+		forget: async (id) => browser.root(async (c) => (await c.get(MusicPermissions, {})).forget({ id }, c), ctx),
+		dispatch: async () =>
+			worker.root(async (c) => (await c.get(MusicSender, { conversation: "1" })).dispatch({ cmd: "pause" }, c), ctx),
+		ask: async (cmd) =>
+			worker.root(async (c) => (await c.get(MusicSender, { conversation: "1" })).request(cmd, c), ctx),
+		run: (f, scope = {}) =>
+			browser.root(
+				async (c) => f(await c.get(MusicReceiver, { ...params, tab: crypto.randomUUID(), ...scope }), c),
+				ctx,
+			),
+		restart: async () => {
+			server = await server.restart(ctx);
+			browser = await server.client(user, ctx);
+			worker = await server.client({ kind: "worker", session }, ctx);
+		},
+	};
+}
+
+test(
+	"saved permission requires current personal connection and exact scope; settings forget ends pending work",
+	{ timeout: 60000 },
+	async (t) => {
+		const env = await contextFor(t),
+			{ saved } = env;
+		await env.run(async (receiver, c) => {
+			assert.equal(await receiver.remember({ ...saved, library: crypto.randomUUID() }, c), false);
+			assert.equal(await receiver.remember(saved, c), true);
+			assert.equal(await receiver.enable({}, c), false);
+		});
+		await env.restart();
+		for (const scope of [{ conversation: "2" }, { session: await sessionFor(env.server, env.user) }]) {
+			await env.run(async (receiver, c) => assert.equal(await receiver.restore(saved, c), false), scope);
+		}
+		await env.run(async (receiver, c) => {
+			for (const field of ["id", "library", "browser"])
+				assert.equal(await receiver.restore({ ...saved, [field]: crypto.randomUUID() }, c), false);
+			assert.equal(await receiver.remember(saved, c), false);
+			assert.equal(await receiver.restore(saved, c), true);
+			const pending = env.ask(find);
+			for (let i = 0; i < 100 && !receiver.pending.value; i++) await new Promise((r) => setTimeout(r, 10));
+			const id = receiver.pending.value;
+			assert.deepEqual(await receiver.take({ id }, c), find);
+			assert.equal(await env.forget(saved.id), true);
+			assert.equal(await receiver.reply({ id, value: fixture() }, c), false);
+			assert.deepEqual(await pending, { error: "unconfirmed" });
+			assert.equal(await env.dispatch(), false);
+			assert.equal(receiver.revoked.value, true);
+		});
+		await env.run(async (receiver, c) => {
+			assert.equal(await receiver.restore(saved, c), false);
+			assert.equal(await receiver.remember(saved, c), false);
+		});
+	},
+);
+async function respond(env, receiver, c, command, value) {
+	const last = receiver.pending.value;
+	const sent = env.ask(command);
+	for (let i = 0; i < 100 && last === receiver.pending.value; i++) await new Promise((r) => setTimeout(r, 10));
+	const id = receiver.pending.value;
+	assert.notEqual(id, last);
+	assert.deepEqual(await receiver.take({ id }, c), command);
+	assert.equal(await receiver.reply({ id, value }, c), true);
+	return sent;
+}
+
+test("stable counters but no reusable handles or request ids across server restarts", { timeout: 60000 }, async (t) => {
+	const env = await contextFor(t),
+		{ saved } = env;
+	let previous, old;
+	const fixturePage = fixture(20);
+	await env.run(async (receiver, c) => {
+		assert.equal(await receiver.remember(saved, c), true);
+		previous = (await respond(env, receiver, c, find, fixturePage)).entries[0].id;
+		old = receiver.pending.value;
+	});
+	await env.restart();
+	await env.run(async (receiver, c) => {
+		assert.equal(await receiver.restore(saved, c), true);
+		assert.equal(await receiver.take({ id: old }, c), null);
+		assert.equal(await receiver.reply({ id: old, value: fixturePage }, c), false);
+		assert.deepEqual(await env.ask({ cmd: "replace", ids: [previous] }), { error: "stale" });
+		const newHandle = (await respond(env, receiver, c, find, fixturePage)).entries[0].id;
+		assert.notEqual(newHandle, previous);
+		for (let i = 0; i < 3; i++) assert.equal((await respond(env, receiver, c, find, fixture(20))).entries.length, 20);
+		assert.deepEqual(await env.ask(find), { error: "budget" });
+	});
+	await env.restart();
+	await env.run(async (receiver, c) => {
+		assert.equal(await receiver.restore(saved, c), true);
+		assert.deepEqual(await env.ask(find), { error: "budget" });
+		for (let i = 0; i < 16; i++) assert.deepEqual(await env.ask({ cmd: "clear", revision: 1 }), { error: "stale" });
+		assert.deepEqual(await env.ask({ cmd: "inspect" }), { error: "budget" });
+	});
+});
+
+test("personal role loss invalidates remembered grants even without active player", { timeout: 60000 }, async (t) => {
+	const env = await contextFor(t);
+	await env.run(async (receiver, c) => assert.equal(await receiver.remember(env.saved, c), true));
+	const workspace = await sessionFor(env.server, env.user);
+	const guest = await person(env.server, { name: "Additional", in: [workspace] }, ctx);
+	await assert.rejects(env.run(() => {}));
+	const store = await thingsStore(env.server.host, ctx);
+	await store.unsetRole({ workspace, party: { kind: "person", person: guest.person } }, ctx);
+	await env.run(async (receiver, c) => {
+		assert.equal(await receiver.restore(env.saved, c), false);
+		assert.equal(await receiver.enable({}, c), true);
+	});
+});
+
+test("a replacement saved library revokes live music access", { timeout: 60000 }, async (t) => {
+	const env = await contextFor(t);
+	await env.run(async (receiver, c) => {
+		assert.equal(await receiver.remember(env.saved, c), true);
+		await env.preference(crypto.randomUUID());
+		for (let i = 0; i < 100 && !receiver.revoked.value; i++) await new Promise((r) => setTimeout(r, 10));
+		assert.equal(receiver.revoked.value, true);
+		assert.equal(await env.dispatch(), false);
+	});
+	await env.preference(env.saved.library);
+	await env.run(async (receiver, c) => assert.equal(await receiver.restore(env.saved, c), false));
+});
+
+test(
+	"forget before create is final; missing or archived sessions cannot open a receiver",
+	{ timeout: 60000 },
+	async (t) => {
+		const env = await contextFor(t);
+		assert.equal(await env.forget(env.saved.id), true);
+		await env.run(async (receiver, c) => assert.equal(await receiver.remember(env.saved, c), false));
+		await assert.rejects(env.run(() => {}, { session: crypto.randomUUID() }));
+		const store = await thingsStore(env.server.host, ctx);
+		await store.setArchived({ parent: store.pi, workspace: env.session, archived: true }, ctx);
+		await assert.rejects(env.run(() => {}));
+	},
+);

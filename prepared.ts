@@ -1,0 +1,64 @@
+function silence() {
+	const data = new Uint8Array(44 + 2000);
+	const wav = new DataView(data.buffer);
+	wav.setUint32(0, 0x52494646);
+	wav.setUint32(4, data.length - 8, true);
+	wav.setUint32(8, 0x57415645);
+	wav.setUint32(12, 0x666d7420);
+	wav.setUint32(16, 16, true);
+	wav.setUint16(20, 1, true);
+	wav.setUint16(22, 1, true);
+	wav.setUint32(24, 8000, true);
+	wav.setUint32(28, 16000, true);
+	wav.setUint16(32, 2, true);
+	wav.setUint16(34, 16, true);
+	wav.setUint32(36, 0x64617461);
+	wav.setUint32(40, data.length - 44, true);
+	return new Blob([data], { type: "audio/wav" });
+}
+
+export class PreparedAudio {
+	#audio: HTMLAudioElement | undefined = new Audio();
+	#url = URL.createObjectURL(silence());
+	#ready = false;
+	#timer?: ReturnType<typeof setTimeout>;
+	constructor() {
+		const audio = this.#audio!;
+		try {
+			audio.src = this.#url;
+			this.#timer = setTimeout(this.dispose, 1500);
+			void audio
+				.play()
+				.then(() => {
+					if (this.#audio !== audio) return;
+					audio.pause();
+					this.#release();
+					this.#ready = true;
+				})
+				.catch(this.dispose);
+		} catch {
+			this.dispose();
+		}
+	}
+	#release() {
+		clearTimeout(this.#timer);
+		if (this.#url) URL.revokeObjectURL(this.#url);
+		this.#url = "";
+	}
+	dispose = () => {
+		const audio = this.#audio;
+		this.#audio = undefined;
+		this.#release();
+		if (audio) {
+			audio.pause();
+			audio.removeAttribute("src");
+			audio.load();
+		}
+	};
+	take() {
+		if (!this.#ready) return;
+		const audio = this.#audio;
+		this.#audio = undefined;
+		return audio;
+	}
+}
