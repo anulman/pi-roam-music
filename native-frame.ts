@@ -1,3 +1,4 @@
+import { captureDiagnostics, diag } from "./diagnostics.ts";
 import { music } from "./plugin.ts";
 import type { FlacFile } from "./provider.ts";
 
@@ -85,14 +86,24 @@ export class NativeFrame {
 			return;
 		}
 	}
+	readonly #trace = captureDiagnostics();
 	private constructor() {
 		const frame = document.createElement("iframe");
 		this.#frame = frame;
 		frame.hidden = true;
 		frame.title = "Music";
 		frame.src = path;
-		frame.addEventListener("load", () => void this.#setup().catch(() => this.dispose()), { once: true });
+		frame.addEventListener(
+			"load",
+			() =>
+				void this.#setup().catch(() => {
+					this.#trace("music.stream.fail");
+					this.dispose();
+				}),
+			{ once: true },
+		);
 		document.body.append(frame);
+		diag("music.stream.mount");
 	}
 	async #setup() {
 		const view = this.#frame.contentWindow;
@@ -104,6 +115,7 @@ export class NativeFrame {
 			if (this.#closed) return;
 			const owner = navigator.serviceWorker;
 			await owner.register(script);
+			this.#trace("music.stream.registered");
 			if (!this.#closed) {
 				this.#script = script;
 				this.#worker = sw;
@@ -135,9 +147,15 @@ export class NativeFrame {
 			!view ||
 			view.document !== audio.ownerDocument ||
 			worker.controller.scriptURL !== this.#script
-		)
+		) {
+			diag("music.stream.deny");
 			throw Error("Music frame unavailable");
+		}
+		diag("music.stream.control");
 		const key = `item/${crypto.randomUUID()}`;
+		diag("music.stream.open");
+		const trace = captureDiagnostics();
+		let firstRead = true;
 		const budget = new RangeBudget(file);
 		const progress = () => budget.advance(audio.currentTime, audio.duration);
 		let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -145,6 +163,7 @@ export class NativeFrame {
 			clearTimeout(deadline);
 		};
 		const seek = () => {
+			diag("music.stream.seek");
 			settled();
 			budget.advance(audio.currentTime, audio.duration, true);
 			deadline = setTimeout(() => {
@@ -175,7 +194,13 @@ export class NativeFrame {
 				pending = true;
 				try {
 					const bytes = await budget.read(data[0], data[1], stop.signal);
-					if (!stop.signal.aborted) port.postMessage(bytes, [bytes.buffer]);
+					if (!stop.signal.aborted) {
+						port.postMessage(bytes, [bytes.buffer]);
+						if (firstRead) {
+							firstRead = false;
+							trace("music.stream.serve");
+						}
+					}
 				} catch {
 					close();
 				} finally {
@@ -205,6 +230,7 @@ export class NativeFrame {
 	dispose() {
 		if (this.#closed) return;
 		this.#closed = true;
+		diag("music.stream.release");
 		this.#frame.remove();
 		this.#release?.();
 	}

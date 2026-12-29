@@ -1,3 +1,5 @@
+import { captureDiagnostics } from "./diagnostics.ts";
+
 function silence() {
 	const data = new Uint8Array(44 + 2000);
 	const wav = new DataView(data.buffer);
@@ -40,9 +42,13 @@ export class PreparedAudio {
 	#timer?: ReturnType<typeof setTimeout>;
 	constructor(audio = new Audio(), ready?: () => void) {
 		this.#audio = audio;
+		const trace = captureDiagnostics();
 		try {
 			audio.src = this.#url;
-			this.#timer = setTimeout(this.dispose, 1500);
+			this.#timer = setTimeout(() => {
+				trace("music.prepare.abort.timeout");
+				this.dispose();
+			}, 1500);
 			void audio
 				.play()
 				.then(() => {
@@ -62,11 +68,16 @@ export class PreparedAudio {
 					}
 					this.#release();
 					this.#ready = true;
+					trace("music.prepare.prime");
 					ready?.();
 				})
-				.catch(this.dispose);
+				.catch(() => {
+					trace("music.prepare.abort.denied");
+					this.dispose();
+				});
 		} catch {
 			this.dispose();
+			trace("music.prepare.abort.failed");
 		}
 	}
 	#release() {

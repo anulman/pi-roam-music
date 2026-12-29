@@ -1,3 +1,4 @@
+import {declare} from "../debug-server.ts";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -75,6 +76,7 @@ class Ledger {
 }
 
 export default defineFacet((host, self) => {
+	declare(host,self);
 	self.contribute(Preferences, [remembered]);
 	allowAudio(host);
 	host.serve(

@@ -1,3 +1,4 @@
+import {inspect} from "./debug-web.ts";
 import { contribute, defineFacet, plugin, Translations } from "@earendil-works/pi-roam/v1";
 import { PageConnection, pageHold, useHeld, useMe, useRegistry } from "@earendil-works/pi-roam/v1/web";
 import { preferenceSection } from "@earendil-works/pi-roam/v1/web/preferences";
@@ -39,6 +40,7 @@ function Note() {
 }
 
 export default defineFacet((host, self) => {
+	inspect(host,self);
 	const player = new Player();
 	const panel = new AccessPanel();
 	const memory = new Memory(player);

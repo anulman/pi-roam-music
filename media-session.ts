@@ -1,3 +1,5 @@
+import { diag } from "./diagnostics.ts";
+
 type Snapshot = {
 	key: object;
 	title: string;
@@ -71,6 +73,7 @@ export class MusicSession {
 				if (session.metadata !== metadata) return;
 				claim = { view, session, metadata, snapshot, action, handlers: new Map(), positioned: false };
 				this.#claim = claim;
+				diag(view === globalThis ? "music.controls.claim.top" : "music.controls.claim.child");
 			} catch {
 				return;
 			}
@@ -109,8 +112,12 @@ export class MusicSession {
 	}
 	#bind(claim: Claim, type: MediaSessionAction, name: Parameters<Action>[0]) {
 		const handler: MediaSessionActionHandler = (details) => {
+			diag(`music.controls.${name}`);
 			const current = this.#claim;
-			if (!current || current.handlers.get(type) !== handler || !owns(current)) return;
+			if (!current || current.handlers.get(type) !== handler || !owns(current)) {
+				diag("music.controls.stale");
+				return;
+			}
 			const { snapshot, action } = current;
 			if (name === "seek") {
 				const time = details?.seekTime;
@@ -136,6 +143,7 @@ export class MusicSession {
 		const claim = this.#claim;
 		this.#claim = undefined;
 		if (!claim || !owns(claim)) return;
+		diag("music.controls.release");
 		for (const type of claim.handlers.keys()) this.#unbind(claim, type);
 		if (claim.positioned) {
 			try {

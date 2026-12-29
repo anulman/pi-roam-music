@@ -1,4 +1,5 @@
 import type { Command } from "./commands/contract.ts";
+import { captureDiagnostics, diag } from "./diagnostics.ts";
 import { discover, filterTracks } from "./discovery.ts";
 import { SpeechGain } from "./duck.ts";
 import { openFlac } from "./flac.ts";
@@ -111,7 +112,16 @@ export class Player {
 	#bindNative() {
 		const output = this.#output,
 			prepared = this.#spare;
-		if (!output?.native || !prepared?.primed || this.#hidden() || this.#native) return;
+		if (!output?.native || this.#native) return;
+		if (!prepared?.primed) {
+			diag("music.prepare.wait-primer");
+			return;
+		}
+		if (this.#hidden()) {
+			diag("music.prepare.stale.hidden");
+			return;
+		}
+		const trace = captureDiagnostics();
 		const primer = prepared.claimPause();
 		const audio = prepared.take();
 		if (!audio) return;
@@ -145,20 +155,28 @@ export class Player {
 				epoch !== output.epoch ||
 				!output.available ||
 				performance.now() >= deadline
-			)
+			) {
+				trace(epoch < 0 || epoch !== output.epoch ? "music.prepare.stale.epoch" : "music.prepare.stale");
 				return cancel();
+			}
 			if (audio.networkState !== 0 || audio.readyState !== 0) {
+				if (retry === undefined) trace("music.prepare.wait-empty");
 				retry = setTimeout(bind, retry === undefined ? 0 : 16);
 				return;
 			}
 			cancel();
 			const route = output.native?.(audio);
-			if (!route || route.signal.aborted) return;
+			if (!route || route.signal.aborted) {
+				trace("music.prepare.abort.route");
+				return;
+			}
+			trace("music.prepare.bind");
 			this.#native = { route, audio, primer };
 			route.signal.addEventListener(
 				"abort",
 				() => {
 					if (this.#native?.route !== route) return;
+					diag("music.player.loss");
 					this.#native = undefined;
 					if (this.#audio === audio && this.#url) {
 						this.#resumeAt = this.position;
@@ -175,8 +193,10 @@ export class Player {
 			epoch = first;
 			bind();
 		};
-		if (output.startupEpoch) void output.startupEpoch.then(start, cancel);
-		else start(output.epoch);
+		if (output.startupEpoch) {
+			trace("music.prepare.wait-context");
+			void output.startupEpoch.then(start, cancel);
+		} else start(output.epoch);
 	}
 	#closeFrame() {
 		this.#native?.route.dispose();
@@ -310,6 +330,7 @@ export class Player {
 			)
 				return false;
 			this.#arming = this.#permission;
+			diag("music.prepare.start");
 			return String(this.#permission);
 		},
 		gesture: () => {
@@ -326,6 +347,7 @@ export class Player {
 				return;
 			this.#cancelPending();
 			const child = this.#frame?.createAudio();
+			diag(child ? "music.prepare.child" : "music.prepare.frame-miss");
 			const prepared = new PreparedAudio(child, () => {
 				if (child && this.#spare === prepared) this.#bindNative();
 			});
@@ -799,6 +821,7 @@ export class Player {
 		};
 	};
 	#set(phase: Phase, error = "") {
+		if (this.phase !== phase) diag(`music.player.phase.${phase}`);
 		this.phase = phase;
 		if (phase === "playing" && !this.waitingForOutput) {
 			this.#occurrence ??= {};
@@ -941,7 +964,10 @@ export class Player {
 		seconds?: number,
 		owner?: () => boolean,
 	) {
-		if (!key || key !== this.mediaKey || !this.track) return;
+		if (!key || key !== this.mediaKey || !this.track) {
+			diag("music.controls.stale");
+			return;
+		}
 		if (action === "pause" || action === "stop") {
 			const allow =
 				action === "pause" &&
@@ -1229,8 +1255,10 @@ export class Player {
 	}
 	#agentStart?: number;
 	control = (command: Command): string => {
+		diag(`music.access.take.${command.cmd}`);
 		const before = this.#intent;
 		const result = this.#execute(command, true);
+		diag("error" in result ? "music.access.reply.rejected" : "music.access.reply.accepted");
 		if (this.#intent !== before) {
 			if (this.phase === "loading") this.#agentStart = this.#intent;
 			else if (this.#streaming && this.phase === "playing") this.#agentStream = true;
@@ -1238,6 +1266,7 @@ export class Player {
 		return JSON.stringify(result);
 	};
 	revokeAccess = () => {
+		diag("music.access.revoke");
 		if (this.#pendingSwitch?.agent && !this.#agentStream) this.#cancelSwitch();
 		if (this.#remotePause?.agent) this.#remotePause = undefined;
 		if (this.#getNative() && this.#agentStream) {
@@ -1475,10 +1504,18 @@ export class Player {
 					changed() ||
 					(token && !allow?.call(candidate, request.signal, token))
 				) {
+					diag(
+						!native
+							? "music.player.unprepared.absent"
+							: native.route.signal.aborted
+								? "music.player.unprepared.aborted"
+								: "music.player.unprepared.stale",
+					);
 					if (!request.signal.aborted) this.#blocked("Native music output not prepared.");
 					return;
 				}
 				this.#agentStream = explicit;
+				diag("music.player.native");
 				this.#openNative(track.flac, request, native.audio);
 				return;
 			}
@@ -1759,6 +1796,7 @@ export class Player {
 			return;
 		}
 		this.#manualStop = false;
+		const trace = captureDiagnostics();
 		const agent = this.#agentStart === this.#intent;
 		const intent = ++this.#intent;
 		const start = this.#pendingStart;
@@ -1776,6 +1814,7 @@ export class Player {
 			}
 			if (this.#getNative()) {
 				await audio.play();
+				trace("music.player.native.resolved");
 			} else if (tapped && this.speech.state === "suspended") {
 				await Promise.all([this.speech.unlock(), audio.play()]);
 			} else {
@@ -1813,6 +1852,7 @@ export class Player {
 		} catch (err) {
 			if (this.#intent !== intent) return;
 			if (err instanceof DOMException && err.name === "NotAllowedError") {
+				trace("music.player.denied.browser");
 				const state = this.speech.state;
 				const reason =
 					state === "interrupted"
