@@ -1,5 +1,9 @@
 # Changes
 
+## [0.11.0]
+
+Start Voice can prepare playback directly with the matching Audio and Voice commits. No second setup step. A saved Off stays Off. Library, queue and chat permissions are unchanged.
+
 ## [0.10.0]
 
 Share playback through an independently verified Audio installation with explicit provider and client approval. Keep manual playback available without Audio. The preference, library, queue and chat grant formats are unchanged.

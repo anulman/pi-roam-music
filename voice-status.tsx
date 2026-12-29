@@ -19,11 +19,11 @@ function Recommendation({ state }: { state: "missing" | "disabled" | "incompatib
 				? "Install Pi Audio for hands-free playback during voice conversations."
 				: state === "disabled"
 					? "Enable Pi Audio for hands-free playback during voice conversations."
-					: "Shared playback is unavailable. Check the pinned versions and approve both roles in Audio settings."}{" "}
+					: "Shared playback is unavailable. Check the installed Music, Voice and Pi Audio revisions."}{" "}
 			{owner ? (
 				<>
 					{state === "missing"
-						? "Use Add plugin with the approved Pi Audio HTTPS commit. "
+						? "Use Add plugin with the matching Pi Audio HTTPS commit. "
 						: state === "disabled"
 							? "Turn on Pi Audio in Plugins. "
 							: null}

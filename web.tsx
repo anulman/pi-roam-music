@@ -10,6 +10,7 @@ import type { VoiceActivity } from "./duck.ts";
 import { useDucking, useRequestedSettings, useSharedOutput } from "./duck-setting.ts";
 import { Mini, Music } from "./music.tsx";
 import { MediaBridge } from "./now-playing.tsx";
+import { output, provider } from "./output-pins.ts";
 import { AudioClients, AudioSource, Inbox, serveInbox } from "./output-registry.ts";
 
 import { Player } from "./player.ts";
@@ -41,7 +42,7 @@ export default defineFacet((host, self) => {
 	const player = new Player();
 	const panel = new AccessPanel();
 	const memory = new Memory(player);
-	const key = Object.freeze({});
+	const key = Object.freeze({ audio: output.commit, provider });
 	const portFor = serveInbox(host);
 	self.contribute(AudioClients, key);
 	pageHold(self, function SharedOutput() {

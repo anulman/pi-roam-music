@@ -1,9 +1,9 @@
 import { bool, type FacetHost, obj, type PiRoamPrincipal, plugin, Server } from "@earendil-works/pi-roam/v1";
+import { output } from "./output-pins.ts";
 import { music } from "./plugin.ts";
 import type { AudioClient } from "./shared.ts";
 
 const audio = plugin("anulman.audio");
-export const audioRepository = "git-pi-roam-audio-wjc2uisaqpisp";
 export const AudioSource = music.remote("audio-source", {
 	version: 1,
 	params: {},
@@ -26,7 +26,7 @@ export function serveInbox(host: FacetHost<PiRoamPrincipal>) {
 	const ports = new WeakMap<object, Port>();
 	host.serve(Inbox, {
 		compose(entries) {
-			const routes = entries.filter(({ plugin }) => plugin === audioRepository);
+			const routes = entries.filter(({ plugin }) => plugin === output.id);
 			const route = routes[0];
 			if (routes.length !== 1 || route?.type !== "anulman.audio.routes" || route.version !== 1 || !route.value)
 				return;

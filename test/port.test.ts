@@ -8,7 +8,8 @@ import {
 	type PiRoamPrincipal,
 	plugin,
 } from "@earendil-works/pi-roam/v1";
-import { audioRepository, Inbox, serveInbox } from "../output-registry.ts";
+import { output } from "../output-pins.ts";
+import { Inbox, serveInbox } from "../output-registry.ts";
 import { Player } from "../player.ts";
 
 test("the inbox selects only the exact Audio route and exposes no callable registry value", async () => {
@@ -29,14 +30,14 @@ test("the inbox selects only the exact Audio route and exposes no callable regis
 	});
 	for (const [name, typed] of [
 		["other", true],
-		[audioRepository, false],
-		[audioRepository, true],
+		[output.id, false],
+		[output.id, true],
 	] as const) {
 		const host = createHost<PiRoamPrincipal>({ readyTimeout: 2000, onError: (e) => assert.fail(e.kind) });
 		try {
 			await host.load([adapter, candidate(name, typed)], ctx);
 			const token = (await host.registry(Inbox, ctx)).value;
-			if (name !== audioRepository || !typed) {
+			if (name !== output.id || !typed) {
 				assert.equal(token, undefined);
 				continue;
 			}
@@ -50,7 +51,7 @@ test("the inbox selects only the exact Audio route and exposes no callable regis
 	}
 });
 
-test("revoking a binding retires its receiver even after another approval", () => {
+test("revoking a binding retires its receiver even after a new connection", () => {
 	const p = new Player();
 	const task = new AbortController();
 	p.beginRestore("me", task.signal);
