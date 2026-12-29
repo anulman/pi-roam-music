@@ -1,6 +1,6 @@
 import { formats, limit } from "../../local.ts";
 import { fileLabels, textLabel, withFolders } from "../../metadata.ts";
-import type { Library, Track } from "../../provider.ts";
+import type { FlacFile, Library, Track } from "../../provider.ts";
 import { identify } from "../../queue-memory.ts";
 
 export class DropboxError extends Error {}
@@ -144,6 +144,60 @@ export function restoreDropbox(grant: Grant, pending: AbortSignal) {
 	return library(pending, grant);
 }
 
+function flacFile(authorized: typeof request, signal: AbortSignal, rev: string, size: number): FlacFile {
+	return {
+		size,
+		async read(start, count, stop) {
+			const end = start + count - 1;
+			if (
+				!Number.isSafeInteger(start) ||
+				!Number.isSafeInteger(count) ||
+				start < 0 ||
+				count < 1 ||
+				count > 256 * 1024 ||
+				end >= size
+			)
+				throw new DropboxError(invalid);
+			const combined = AbortSignal.any([stop, signal]);
+			combined.throwIfAborted();
+			const result = await authorized("https://content.dropboxapi.com/2/files/download", {
+				method: "GET",
+				signal: combined,
+				headers: { "Dropbox-API-Arg": JSON.stringify({ path: `rev:${rev}` }), Range: `bytes=${start}-${end}` },
+			});
+			const reader = result.body?.getReader();
+			if (!reader) throw new DropboxError(invalid);
+			const cancel = () => void reader.cancel().catch(() => {});
+			combined.addEventListener("abort", cancel, { once: true });
+			try {
+				const length = result.headers.get("Content-Length");
+				if (
+					result.status !== 206 ||
+					result.headers.get("Content-Range") !== `bytes ${start}-${end}/${size}` ||
+					(length !== null && Number(length) !== count)
+				)
+					throw new DropboxError(invalid);
+				const bytes = new Uint8Array(count);
+				let used = 0;
+				for (;;) {
+					combined.throwIfAborted();
+					const { done, value } = await reader.read();
+					combined.throwIfAborted();
+					if (done) break;
+					if (!value.length || used + value.length > count) throw new DropboxError(invalid);
+					bytes.set(value, used);
+					used += value.length;
+				}
+				if (used !== count) throw new DropboxError(invalid);
+				return bytes;
+			} finally {
+				combined.removeEventListener("abort", cancel);
+				cancel();
+			}
+		},
+	};
+}
+
 async function list(authorized: typeof request, signal: AbortSignal, handles: Map<string, string>) {
 	const tracks: Track[] = [];
 	const seen = new Set<string>();
@@ -188,6 +242,7 @@ async function list(authorized: typeof request, signal: AbortSignal, handles: Ma
 						id,
 						title,
 						detail: labels.directory,
+						flac: ext === "flac" ? flacFile(authorized, signal, rev, size) : undefined,
 						async load(stop) {
 							const combined = AbortSignal.any([stop, signal]);
 							combined.throwIfAborted();

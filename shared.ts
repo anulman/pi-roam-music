@@ -18,7 +18,14 @@ export interface SharedTrack {
 	quiet(value: boolean): void;
 	dispose(): void;
 }
+export interface PCMSource {
+	readonly sampleRate: number;
+	readonly channels: 1 | 2;
+	readonly frames: number;
+	read(firstFrame: number, frameCount: number, signal: AbortSignal): Promise<readonly Float32Array[]>;
+}
 export interface SharedOutput {
+	stream?(source: PCMSource, signal: AbortSignal, token?: object, offset?: number): Promise<SharedTrack>;
 	readonly epoch: number;
 	readonly available: boolean;
 	readonly sampleRate: number;
@@ -29,6 +36,10 @@ export interface SharedOutput {
 }
 export const encodedLimit = 32 * 1024 * 1024;
 const pcmLimit = 64 * 1024 * 1024;
+const overBudget = "Decoded track exceeds the 64 MiB Voice limit.";
+export function wouldExceedPCM(header: ArrayBuffer, outputRate: number) {
+	return preflight(header, outputRate) === overBudget;
+}
 function preflight(data: ArrayBuffer, outputRate: number): number | string | undefined {
 	if (
 		data.byteLength < 42 ||
@@ -70,8 +81,7 @@ function preflight(data: ArrayBuffer, outputRate: number): number | string | und
 	if (!Number.isSafeInteger(frames) || frames <= 0 || rate < 8000 || rate > 192000 || channels < 1 || channels > 2)
 		return;
 	const seconds = frames / rate;
-	if (Math.ceil(seconds * Math.max(rate, outputRate)) * channels * 4 > pcmLimit)
-		return "Decoded track exceeds the 64 MiB Voice limit.";
+	if (Math.ceil(seconds * Math.max(rate, outputRate)) * channels * 4 > pcmLimit) return overBudget;
 	return seconds;
 }
 export function durationForDecode(data: ArrayBuffer, outputRate: number) {

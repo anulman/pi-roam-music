@@ -1,5 +1,9 @@
 # Changes
 
+## [0.13.0]
+
+Stream large FLAC files from Dropbox and local files on prepared Voice output. An explicit request can start while Pi is in the background. Music keeps speech ducking on the same output without waiting for the whole track. Pause, seek and cancellation stop outstanding reads.
+
 ## [0.12.0]
 
 A new Play or queue Start request can use the running output prepared by Start Voice while Pi is in the background. For tracks that need browser playback, Music can reuse the same player and running speech gain. A hidden track change no longer stops a song on the attached route to cue another.

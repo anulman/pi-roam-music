@@ -1,6 +1,11 @@
 import type { ComponentType } from "react";
 
+export interface FlacFile {
+	size: number;
+	read(offset: number, count: number, signal: AbortSignal): Promise<Uint8Array>;
+}
 export interface Track {
+	flac?: FlacFile;
 	id: string;
 	title: string;
 	detail?: string;

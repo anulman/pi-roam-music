@@ -1,6 +1,7 @@
 import type { Command } from "./commands/contract.ts";
 import { discover, filterTracks } from "./discovery.ts";
 import { SpeechGain } from "./duck.ts";
+import { openFlac } from "./flac.ts";
 import { limit } from "./local.ts";
 import { PreparedAudio } from "./prepared.ts";
 import type { Library, Track } from "./provider.ts";
@@ -14,6 +15,7 @@ import {
 	type OutputLoss,
 	type SharedOutput,
 	type SharedTrack,
+	wouldExceedPCM,
 } from "./shared.ts";
 
 const outputHoldMs = 12000;
@@ -91,7 +93,9 @@ export class Player {
 		token.signal.addEventListener(
 			"abort",
 			() => {
-				if (this.#pendingStart === token) this.#blocked("Voice playback request expired.");
+				if (this.#pendingStart !== token) return;
+				if (this.#streaming) this.#manualRoute("FLAC stream canceled or unavailable.");
+				else this.#blocked("Voice playback request expired.");
 			},
 			{ once: true, signal: request.signal },
 		);
@@ -112,6 +116,9 @@ export class Player {
 	#output?: SharedOutput;
 	#decoding?: SharedOutput;
 	#decoded?: SharedTrack;
+	#streaming = false;
+	#agentStream = false;
+	#browserOnly?: Track;
 	#original?: Blob;
 	#progress?: ReturnType<typeof setInterval>;
 	sharedUnsaved = false;
@@ -262,10 +269,13 @@ export class Player {
 		this.#decoding = undefined;
 		const decoded = this.#decoded;
 		this.#decoded = undefined;
+		this.#agentStream = false;
+		this.#streaming = false;
 		this.#original = undefined;
 		decoded?.dispose();
 	}
 	#manualRoute(reason: string) {
+		const stream = this.#streaming ? this.track : undefined;
 		const talk = this.phase === "talking";
 		const blob = this.#original,
 			request = this.#request;
@@ -283,6 +293,7 @@ export class Player {
 		}
 		if (talk) this.pause(true);
 		else this.#blocked(reason);
+		if (stream && this.track === stream) this.#browserOnly = stream;
 	}
 	#applyGain(track: SharedTrack) {
 		const quiet = this.speech.enabled && this.speech.quiet;
@@ -768,11 +779,16 @@ export class Player {
 	}
 	#prepareNext() {
 		const next = this.queue.entries[this.queue.current + 1];
+		if (this.#streaming || next?.flac) {
+			this.#cancelNext();
+			return;
+		}
 		if (this.#ahead?.track === next) return;
 		this.#cancelNext();
 		if (next) this.#ahead = new NextFile(next);
 	}
 	#stop(keepElement = false, ended = false) {
+		this.#browserOnly = undefined;
 		this.#pendingStart = undefined;
 		this.#started = false;
 		this.#heldSeek = undefined;
@@ -863,11 +879,14 @@ export class Player {
 	control = (command: Command): string => {
 		const before = this.#intent;
 		const result = this.#execute(command, true);
-		if (this.#intent !== before && this.phase === "loading") this.#agentStart = this.#intent;
+		if (this.#intent !== before) {
+			if (this.phase === "loading") this.#agentStart = this.#intent;
+			else if (this.#streaming && this.phase === "playing") this.#agentStream = true;
+		}
 		return JSON.stringify(result);
 	};
 	revokeAccess = () => {
-		if (this.phase === "loading" && this.#agentStart === this.#intent) this.pause();
+		if (this.#agentStream || (this.phase === "loading" && this.#agentStart === this.#intent)) this.pause();
 		this.#agentStart = undefined;
 	};
 	execute(command: Command): object {
@@ -1007,7 +1026,10 @@ export class Player {
 			(this.#gate.output !== this.#output || this.#gate.epoch !== this.#output?.epoch)
 		)
 			explicit = false;
-		const outputAtStart = this.#gate !== "tap" && (!this.#hidden() || explicit) ? this.#output : undefined;
+		const outputAtStart =
+			this.#browserOnly !== track && this.#gate !== "tap" && (!this.#hidden() || explicit)
+				? this.#output
+				: undefined;
 		this.#stop(this.#retain() || (!outputAtStart && advance), !outputAtStart && advance);
 		const request = next?.request ?? new AbortController();
 		this.#request = request;
@@ -1027,7 +1049,60 @@ export class Player {
 		this.#set("loading");
 		this.#watch(45000);
 		try {
-			const blob = cached ?? next?.ready ?? (await (next ? next.pending : track.load(request.signal)));
+			let loaded = cached ?? next?.ready;
+			if (track.flac && candidate?.stream && !this.#gate && track.flac.size <= 256 * 1024) {
+				loaded ??= await track.load(request.signal);
+				if (request.signal.aborted || this.#expire()) return;
+			}
+			const stream =
+				track.flac &&
+				(!loaded
+					? track.flac.size > 256 * 1024
+					: candidate?.stream && wouldExceedPCM(await loaded.slice(0, 42).arrayBuffer(), candidate.sampleRate));
+			if (request.signal.aborted || this.#expire()) return;
+			if (stream && track.flac) {
+				if (candidate?.stream && !this.#gate) {
+					this.#decoding = candidate;
+					this.#streaming = true;
+					if (changed()) return this.#manualRoute("Voice output changed during stream setup.");
+					const local = loaded;
+					const file = local
+						? {
+								size: local.size,
+								async read(offset: number, n: number) {
+									return new Uint8Array(await local.slice(offset, offset + n).arrayBuffer());
+								},
+							}
+						: track.flac;
+					const source = await openFlac(file, request.signal);
+					if (request.signal.aborted || this.#expire()) return;
+					if (changed()) return this.#manualRoute("Voice output changed during stream setup.");
+					const at = this.#resumeAt < source.frames / source.sampleRate ? this.#resumeAt : 0;
+					const handle = await candidate.stream(source, request.signal, token, at);
+					if (request.signal.aborted || this.#expire() || this.#decoding !== candidate) {
+						handle.dispose();
+						return;
+					}
+					if (changed()) {
+						handle.dispose();
+						return this.#manualRoute("Voice output changed during stream setup.");
+					}
+					this.#decoding = undefined;
+					this.#fetching = false;
+					this.#decoded = handle;
+					this.#pendingStart = undefined;
+					this.#agentStream = this.#agentStart === this.#intent;
+					this.#playShared(handle, token);
+					return;
+				}
+				if (this.#gate && this.#hidden()) {
+					this.#fetching = false;
+					this.queue.invalidate();
+					this.#set("paused", "Track cued in background. Return to Pi and tap Play.");
+					return;
+				}
+			}
+			const blob = loaded ?? (await (next ? next.pending : track.load(request.signal)));
 			if (request.signal.aborted || this.#expire()) return;
 			if (!blob?.size || blob.size > limit) throw Error("size");
 			if (candidate && changed()) {
@@ -1089,7 +1164,12 @@ export class Player {
 			}
 			await this.#start();
 		} catch (error) {
-			if (!request.signal.aborted) this.#fail(error);
+			if (request.signal.aborted) return;
+			if (this.#streaming) {
+				this.#manualRoute("Cannot stream FLAC on this output.");
+				return;
+			}
+			this.#fail(error);
 		}
 	}
 	#fallback(output: SharedOutput, signal: AbortSignal, token?: CommandStart) {
@@ -1317,6 +1397,7 @@ export class Player {
 		this.#cancelNext();
 		this.queue.invalidate();
 		this.#manualStop = true;
+		this.#agentStream = false;
 		++this.#intent;
 		if (this.#pendingStart) {
 			this.#stop();

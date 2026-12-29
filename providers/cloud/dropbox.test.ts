@@ -187,3 +187,54 @@ test("offline refuses missing refresh, storage failure, broader grant and expire
 	await assert.rejects(restore(), Expired);
 	assert.equal(requests.length, 4);
 });
+
+test("rev-bound FLAC ranges require exact partial responses; ignored and oversized bodies are canceled", async (t) => {
+	const prior = globalThis.fetch;
+	t.after(() => {
+		globalThis.fetch = prior;
+	});
+	const size = 42 * 1024 * 1024;
+	const headers = { "Content-Range": `bytes 3-6/${size}` };
+	let canceled = 0;
+	const reply = (status: number, fields: Record<string, string>, bytes: number) =>
+		new Response(
+			new ReadableStream({
+				start(c) {
+					c.enqueue(new Uint8Array(bytes));
+				},
+				cancel() {
+					canceled++;
+				},
+			}),
+			{ status, headers: fields },
+		);
+	const results = [
+		reply(200, {}, 4),
+		reply(206, { "Content-Range": `bytes 3-6/999` }, 4),
+		reply(206, headers, 5),
+		new Response(new Uint8Array(3), { status: 206, headers }),
+		new Response(new Uint8Array(4), { status: 206, headers }),
+	];
+	globalThis.fetch = async (url, init) => {
+		if (String(url).endsWith("/oauth2/token")) return Response.json(grant);
+		if (String(url).endsWith("/list_folder"))
+			return Response.json({ entries: [{ ...file, name: "Silence.flac", size }], has_more: false });
+		assert.equal(String(url), "https://content.dropboxapi.com/2/files/download");
+		const h = new Headers(init?.headers);
+		assert.equal(init?.method, "GET");
+		assert.equal(init?.redirect, "error");
+		assert.equal(init?.credentials, "omit");
+		assert.equal(h.get("Range"), "bytes=3-6");
+		assert.equal(h.get("Authorization"), "Bearer synthetic");
+		assert.equal(h.get("Dropbox-API-Arg"), JSON.stringify({ path: "rev:a000000001" }));
+		return results.shift()!;
+	};
+	const lib = await (await beginDropbox(key)).complete("test", open());
+	const fileSource = lib.tracks[0].flac!;
+	await assert.rejects(fileSource.read(0, 262145, open()));
+	for (let i = 0; i < 4; i++) await assert.rejects(fileSource.read(3, 4, open()));
+	assert.equal(canceled, 3);
+	assert.equal((await fileSource.read(3, 4, open())).length, 4);
+	lib.dispose?.();
+	await assert.rejects(fileSource.read(3, 4, open()), { name: "AbortError" });
+});

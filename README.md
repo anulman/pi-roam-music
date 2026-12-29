@@ -13,8 +13,8 @@ pi-roam plugin install https://github.com/anulman/pi-roam-music
 For optional shared playback, install all three repositories by explicit HTTPS commit, not a branch, tag or folder. Use the following [Audio](https://github.com/anulman/pi-roam-audio) and [Voice](https://github.com/anulman/pi-roam-voice) commits with this Music release:
 
 ```text
-https://github.com/anulman/pi-roam-audio@1644eedb7ee195ac21fc019a2e28e95ba5581f35
-https://github.com/anulman/pi-roam-voice@7b63cc652ed065096863aa987a1ecf06b1c57c6f
+https://github.com/anulman/pi-roam-audio@4a4396d5b21abb8ae05498d587517755f8c70ad4
+https://github.com/anulman/pi-roam-voice@953b223aef8aab92b7016718e73fba49cf63a749
 ```
 
 For Music use `https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA` with the exact commit you reviewed. Unpinned Music supports standalone playback. Installing a plugin grants it access to your Pi. Wait until calls are idle because plugin changes can disconnect open pages.
@@ -30,7 +30,7 @@ In Settings and Now Playing, drag the scrubber or focus it and use the arrow key
 
 **Lock screen controls** is on by default where supported. Turn it off in Music for privacy. Your choice applies to this browser and Pi login. When enabled, track title (or filename), artist and album may appear on the lock screen and connected displays. Music sends no artwork or metadata requests. It yields to other Media Session metadata; browsers do not expose existing action handlers for inspection. Position and transport support varies, especially with shared Web Audio on iPhone. A hidden tab can accept Pause but won’t force a new start, seek or navigation. Return to Pi if the system handles the command itself or requires a tap. Turning this off clears Music’s own session information, not system-generated browser controls.
 
-Your browser must support the codec. A file can be up to 64 MiB. The player loads a whole file and, while playing, fetches just the next queued file into memory (also up to 64 MiB). Foreground advances can reuse the same browser element and gain route. A slow connection can still cause a gap. A blocked or deferred start keeps the cue: tap **Play**. If loading times out, tap **Retry**.
+Your browser must support the codec. A file can be up to 64 MiB. With prepared Voice output, Music streams larger FLAC files from Dropbox or local files. Other tracks load as whole files. Music can prefetch one non-streaming track but does not prefetch during streaming. Foreground advances can reuse the same browser element and gain route. A slow connection can still cause a gap. A blocked or deferred start keeps the cue: tap **Play**. If loading times out, tap **Retry**.
 
 **When Pi is in the background:** after Start Voice has prepared an output in this tab, a new authorized Play or queue Start request can use that same running output. The request expires after 10 seconds, including file loading. It cannot wake suspended audio, bypass Pause or retry a browser denial. If a song is already playing on the attached route, a hidden request to change tracks leaves it playing. Return to Pi to switch songs.
 
@@ -62,7 +62,11 @@ Music contributes a client to the optional `anulman.audio/clients` v2 registry u
 
 With the matching releases, shared tracks use the mixer’s finite playback lane. Music requests gain 1 or 0.2 directly on the decoded track, falling back to the v1 quiet switch only when gain is unavailable or declined. Music does not acquire an independent PCM scheduling lease or receive a microphone, audio context or other clients’ data. Ordinary browser playback remains separate.
 
-The shared path accepts FLAC with known STREAMINFO length and simple PCM WAV (mono/stereo, at most 32 MiB encoded). It checks declared frames at source and output rates before decoding and checks the actual decoded buffer against 64 MiB. Only one decode runs at a time. Headers are not a hard cap on a browser decoder's temporary allocations or malformed media. Use trusted files. Longer FLAC recordings commonly need the browser player. On an authorized foreground request, a prepared element can handle these when Voice output is still available. For a hidden request, the browser player must already be prepared. With speech ducking on, this requires the running gain route of a previously played browser track. A silent preparation alone is not enough. Otherwise return to Pi and tap Play. Local status distinguishes size limits, unsupported formats, unavailable output and browser denials.
+**Streaming FLAC:** With matching Audio and Voice, Dropbox and local FLAC files over 256 KiB use bounded reads. Smaller FLAC files can use the same incremental decoder if they exceed the decoded buffer limit. The player requests up to 256 KiB at a time and retains two pages. Dropbox requests use the selected revision and require a 206 response with an exposed, exact Content-Range. Music cancels ignored or mismatched ranges. No new Dropbox permissions are needed.
+
+The decoder accepts native FLAC with known total frames, mono or stereo, 8–24 bits, 8–192 kHz, up to 16,384 samples per block, up to 8 MiB of metadata and 24 hours. It verifies frame checksums and sample positions. Audio requests at most a second of PCM per pull and schedules up to six chunks including an outstanding read. Pause stops pulls. Seeking can require new reads. A stalled connection, suspended page or unsupported stream can interrupt playback. Return to the foreground and tap Play to use the browser player when prompted. Browser support varies.
+
+Whole-file Voice decoding retains the 32 MiB encoded and 64 MiB decoded limits for ordinary FLAC and simple mono/stereo PCM WAV. These limits do not cap the browser decoder’s temporary allocations. Use trusted files. Server libraries still use whole-file playback.
 
 ## Browse and queue
 
