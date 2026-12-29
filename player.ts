@@ -353,7 +353,7 @@ export class Player {
 		if (!current()) return;
 		this.#resumeAt = 0;
 		this.#progress = setInterval(() => {
-			if (current()) this.checkpoint();
+			if (current()) this.#progressCheckpoint();
 		}, 5000);
 		if (this.#sharedHold === undefined) this.#set("playing");
 	}
@@ -373,7 +373,7 @@ export class Player {
 		this.#grace = undefined;
 	}
 	lifecycle = () => {
-		this.checkpoint();
+		this.#progressCheckpoint();
 
 		this.#expire();
 		if (this.phase === "loading" && !this.#canPlayPrepared())
@@ -553,6 +553,20 @@ export class Player {
 	#journal?: QueueJournal;
 	#resumeAt = 0;
 	#lastCheckpoint = 0;
+	#progressListeners = new Set<() => void>();
+	observePosition(fn: () => void) {
+		this.#progressListeners.add(fn);
+		return () => {
+			this.#progressListeners.delete(fn);
+		};
+	}
+	#progressCheckpoint() {
+		const before = this.#revision;
+		this.checkpoint();
+		if (before === this.#revision && this.phase === "playing" && !this.waitingForOutput) {
+			for (const fn of this.#progressListeners) fn();
+		}
+	}
 	checkpoint = () => {
 		const audio = this.#audio;
 		if (
@@ -1189,7 +1203,7 @@ export class Player {
 		audio.ontimeupdate = () => {
 			if (!request.signal.aborted && this.phase === "playing" && Date.now() - this.#lastCheckpoint >= 5000) {
 				this.#lastCheckpoint = Date.now();
-				this.checkpoint();
+				this.#progressCheckpoint();
 			}
 			if (!request.signal.aborted && this.#outputUnavailable()) this.#routeChanged();
 		};

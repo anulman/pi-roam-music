@@ -30,6 +30,7 @@ export class PreparedAudio {
 	#url = URL.createObjectURL(silence());
 	#ready = false;
 	#paused = false;
+	#parked = false;
 	claimPause() {
 		const proven = this.#paused;
 		this.#paused = false;
@@ -55,6 +56,10 @@ export class PreparedAudio {
 						before !== "paused" &&
 						audio.paused &&
 						playbackState() === "paused";
+					if (playing && audio.paused && audio.muted === false) {
+						audio.muted = true;
+						this.#parked = audio.muted;
+					}
 					this.#release();
 					this.#ready = true;
 				})
@@ -81,6 +86,14 @@ export class PreparedAudio {
 	take() {
 		if (!this.#ready || !this.#audio?.paused) return;
 		const audio = this.#audio;
+		if (this.#parked && audio.muted) {
+			try {
+				audio.muted = false;
+				if (audio.muted) return;
+			} catch {
+				return;
+			}
+		}
 		this.#audio = undefined;
 		return audio;
 	}

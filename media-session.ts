@@ -1,6 +1,7 @@
 type Snapshot = {
 	key: object;
 	title: string;
+	filename?: string;
 	artist?: string;
 	album?: string;
 	position: number;
@@ -40,6 +41,10 @@ function canSeek(s: Snapshot) {
 }
 export class MusicSession {
 	#claim?: Claim;
+	owns(key: object | undefined) {
+		const claim = this.#claim;
+		return !!claim && claim.snapshot.key === key && owns(claim);
+	}
 	update(snapshot: Snapshot | undefined, action: Action) {
 		let claim = this.#claim;
 		if (claim && (!snapshot || claim.snapshot.key !== snapshot.key || !owns(claim))) {
@@ -54,7 +59,7 @@ export class MusicSession {
 				// WebKit changes playbackState even for a brief HTML media preparation.
 				if (!session || session.metadata) return;
 				const metadata = new MediaMetadata({
-					title: label(snapshot.title) || "Music",
+					title: label(snapshot.title) || label(snapshot.filename) || "Music",
 					artist: label(snapshot.artist),
 					album: label(snapshot.album),
 				});

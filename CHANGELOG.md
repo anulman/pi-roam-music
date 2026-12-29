@@ -1,5 +1,9 @@
 # Changes
 
+## [0.13.1]
+
+Keep the system playback clock in sync even when the queue is not saved. Use a safe filename if Music cannot publish the title. Mute the paused preparation element until Music needs it for browser playback. The operating system still decides whether to show a lock-screen card.
+
 ## [0.13.0]
 
 Stream large FLAC files from Dropbox and local files on prepared Voice output. An explicit request can start while Pi is in the background. Music keeps speech ducking on the same output without waiting for the whole track. Pause, seek and cancellation stop outstanding reads.

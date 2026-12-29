@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { MusicSession } from "../media-session.ts";
+import { PreparedAudio } from "../prepared.ts";
 
 function fixture(t: TestContext) {
 	const handlers = new Map<MediaSessionAction, MediaSessionActionHandler>();
@@ -184,5 +185,54 @@ test("WebKit element play or priming pause is not a foreign metadata claim", (t)
 		assert.equal(session.metadata?.title, "Fixture");
 		music.dispose();
 		assert.equal(session.playbackState, state);
+	}
+});
+
+test("media labels use only safe filename fallback, progress does not reclaim foreign ownership", (t) => {
+	const { music, session, snapshot, action } = fixture(t);
+	music.update({ ...snapshot, title: "https://fixture.invalid/private", filename: "Sample.flac" }, action);
+	assert.equal(session.metadata?.title, "Sample.flac");
+	assert.equal(music.owns(snapshot.key), true);
+	session.metadata = { title: "Other" };
+	assert.equal(music.owns(snapshot.key), false);
+	music.dispose();
+	assert.equal(session.metadata.title, "Other");
+});
+
+test("park only the paused spare and restore only Music-owned muting at handoff", async (t) => {
+	const prior = Object.getOwnPropertyDescriptor(globalThis, "Audio");
+	t.after(() => {
+		if (prior) Object.defineProperty(globalThis, "Audio", prior);
+		else Reflect.deleteProperty(globalThis, "Audio");
+	});
+	for (const initial of [false, true]) {
+		const writes: boolean[] = [];
+		let muted = initial;
+		class Spare {
+			paused = true;
+			get muted() {
+				return muted;
+			}
+			set muted(value: boolean) {
+				assert.ok(this.paused);
+				writes.push(value);
+				muted = value;
+			}
+			async play() {
+				this.paused = false;
+			}
+			pause() {
+				this.paused = true;
+			}
+		}
+		Object.defineProperty(globalThis, "Audio", { configurable: true, value: Spare });
+		const preparation = new PreparedAudio();
+		await Promise.resolve();
+		assert.equal(muted, true);
+		const element = preparation.take();
+		assert.ok(element?.paused);
+		assert.equal(element.muted, initial);
+		assert.equal(preparation.take(), undefined);
+		assert.deepEqual(writes, initial ? [] : [true, false]);
 	}
 });

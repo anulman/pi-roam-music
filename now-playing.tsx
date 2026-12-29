@@ -126,7 +126,8 @@ export function MediaBridge({ person, player }: { person: string; player: Player
 				track && key && player.belongsTo(person)
 					? {
 							key,
-							title: title(track),
+							title: track.title,
+							filename: track.filename,
 							artist: track.artist,
 							album: track.album,
 							position: player.position,
@@ -140,8 +141,12 @@ export function MediaBridge({ person, player }: { person: string; player: Player
 			});
 		};
 		const off = player.subscribe(sync);
+		const offPosition = player.observePosition(() => {
+			if (session.owns(player.mediaKey)) sync();
+		});
 		sync();
 		return () => {
+			offPosition();
 			off();
 			session.dispose();
 		};
