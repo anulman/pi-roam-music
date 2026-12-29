@@ -436,6 +436,7 @@ export class Player {
 						this.#original = undefined;
 						clearInterval(this.#progress);
 						this.#cancelNext();
+						if (index !== this.queue.current || resume) this.#occurrence = undefined;
 						if (index !== this.queue.current) this.queue.cue(index);
 						old.abort();
 					},
@@ -471,7 +472,7 @@ export class Player {
 			}
 			if (this.#pendingSwitch?.kind === "end" || this.#switch(this.queue.current + 1, 0, "end")) return;
 			this.#resumeAt = 0;
-			this.#started = false;
+			this.#occurrence = undefined;
 			this.#dropDecoded();
 			if (this.queue.entries[this.queue.current + 1]) this.#advance();
 			else {
@@ -690,7 +691,7 @@ export class Player {
 	#set(phase: Phase, error = "") {
 		this.phase = phase;
 		if (phase === "playing" && !this.waitingForOutput) {
-			this.#started = true;
+			this.#occurrence ??= {};
 			this.#spare?.claimPause();
 		}
 		if (phase !== "loading") this.#clearDeadline();
@@ -816,9 +817,12 @@ export class Player {
 		this.#notify();
 		return true;
 	}
-	#started = false;
+	#occurrence?: object;
 	get mediaKey() {
-		return this.#started ? this.#request : undefined;
+		return this.#occurrence ? this.#request : undefined;
+	}
+	get mediaClaim() {
+		return this.#occurrence;
 	}
 	remote(
 		key: object,
@@ -1011,7 +1015,7 @@ export class Player {
 	#stop(keepElement = false, ended = false) {
 		this.#browserOnly = undefined;
 		this.#pendingStart = undefined;
-		this.#started = false;
+		this.#occurrence = undefined;
 		this.#heldSeek = undefined;
 		this.#lastProgress = 0;
 		this.#preparedRoute = undefined;
@@ -1442,7 +1446,7 @@ export class Player {
 			}
 			if (this.queue.entries[this.queue.current + 1]) this.#advance();
 			else {
-				this.#started = false;
+				this.#occurrence = undefined;
 				this.#set("paused");
 			}
 		};

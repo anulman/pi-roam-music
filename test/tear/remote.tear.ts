@@ -72,6 +72,8 @@ const remote = host({
 		const { p } = s;
 		const send = (action, at) => p.remote(p.mediaKey, action, at);
 		const active = s.phase === "playing";
+		const before = p.mediaClaim,
+			indexBefore = s.index;
 		const moved = (index, at) => {
 			s.index = index;
 			s.at = at;
@@ -119,6 +121,8 @@ const remote = host({
 		}
 		await settle();
 		s.fail = false;
+		if (active && op === "seek") assert(!!before && p.mediaClaim === before, "keep-seek-claim");
+		if (s.index !== indexBefore) assert(p.mediaClaim !== before, "replace-other-claim");
 		assert(s.starts === s.count, "authorized-starts");
 		assert(p.queue.current === s.index, "exact-occurrence");
 		assert(p.position === s.at, "offset");

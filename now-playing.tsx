@@ -121,9 +121,10 @@ export function MediaBridge({ person, player }: { person: string; player: Player
 		const session = new MusicSession();
 		const sync = () => {
 			const track = player.track,
-				key = player.mediaKey;
+				key = player.mediaClaim,
+				request = player.mediaKey;
 			const data =
-				track && key && player.belongsTo(person)
+				track && key && request && player.belongsTo(person)
 					? {
 							key,
 							title: track.title,
@@ -137,12 +138,12 @@ export function MediaBridge({ person, player }: { person: string; player: Player
 						}
 					: undefined;
 			session.update(data, (action, seconds) => {
-				if (key) player.remote(key, action, seconds, () => session.owns(key));
+				if (key && request) player.remote(request, action, seconds, () => session.owns(key));
 			});
 		};
 		const off = player.subscribe(sync);
 		const offPosition = player.observePosition(() => {
-			if (session.owns(player.mediaKey)) sync();
+			if (session.owns(player.mediaClaim)) sync();
 		});
 		sync();
 		return () => {
