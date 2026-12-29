@@ -64,6 +64,7 @@ export class Player {
 	get #driver() {
 		return this.#owner && this.#binding?.person === this.#owner ? this.#binding.driver : undefined;
 	}
+	devices = () => this.#driver?.devices;
 	get #active() {
 		const snapshot = this.#driver?.snapshot();
 		return snapshot?.id && snapshot.id === this.#window?.id ? snapshot : undefined;

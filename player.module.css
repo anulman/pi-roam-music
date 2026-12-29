@@ -273,3 +273,43 @@
 .panel [data-voice-options] summary {
 	padding: 12px 0;
 }
+.mini .outputs summary {
+	min-height: 44px;
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.outputs summary::before {
+	content: "›";
+	font-size: 18px;
+}
+.outputs[open] summary::before {
+	transform: rotate(90deg);
+}
+.outputs summary::-webkit-details-marker {
+	display: none;
+}
+.outputs > div {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 4px;
+}
+.mini .outputs span {
+	white-space: normal;
+}
+.mini .outputs button {
+	display: flex;
+	min-height: 44px;
+	overflow-wrap: anywhere;
+	align-items: center;
+	gap: 6px;
+	text-align: left;
+}
+.mini .outputs output {
+	margin: 4px;
+	line-height: 1.4;
+}
+.outputs output:empty {
+	display: none;
+}

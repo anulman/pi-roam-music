@@ -3,7 +3,7 @@
 	"repository": "github:anulman/pi-roam-music",
 	"private": true,
 	"type": "module",
-	"version": "0.16.0",
+	"version": "0.17.0",
 	"description": "Listen to your own audio library in this tab. Connect in Settings and control playback from the composer.",
 	"license": "MIT",
 	"keywords": [
@@ -25,7 +25,7 @@
 		"test": "node --import @earendil-works/pi-roam/v1/testing/register --test test/*.test.ts providers/*/*.test.ts commands/test.mjs",
 		"test:page": "node --import @earendil-works/pi-roam/v1/testing/register --test --test-force-exit test/page.mjs",
 		"format": "biome check --write .",
-		"test:tear": "tear test test/tear/provider.tear.ts --seed 8041 --runs 1000 && tear test test/tear/pins.tear.ts --seed 1303 --runs 250 && tear test test/tear/persistence.tear.ts --seed 91 --runs 100 && tear test test/tear/queue.tear.ts --runs 100 --seed 2 && tear test test/tear/renew.tear.ts --runs 5 --seed 2"
+		"test:tear": "tear test test/tear/cards.tear.ts --seed 324 --runs 500 && tear test test/tear/provider.tear.ts --seed 8041 --runs 1000 && tear test test/tear/pins.tear.ts --seed 1303 --runs 250 && tear test test/tear/persistence.tear.ts --seed 91 --runs 100 && tear test test/tear/queue.tear.ts --runs 100 --seed 2 && tear test test/tear/renew.tear.ts --runs 5 --seed 2"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-roam": "^1.12.0"

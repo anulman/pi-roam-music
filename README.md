@@ -13,11 +13,17 @@ pi-roam plugin install https://github.com/anulman/pi-roam-music
 Install [Audio](https://github.com/anulman/pi-roam-audio) to stream tracks from your local library, Dropbox or a personal server and use native playback controls. Voice is optional. With no Voice or with stock Voice, use **Play**. For shared playback and speech ducking, use the matching [Voice build](https://github.com/anulman/pi-roam-voice) instead of stock Voice. Install by exact HTTPS commit:
 
 ```text
-https://github.com/anulman/pi-roam-audio@0c2713b8d5d12ca4403ab7a6ee98f7c6b94e95cc
-https://github.com/anulman/pi-roam-voice@e2690384d1891082122c1f4daa34a0bb3abfe02e
+https://github.com/anulman/pi-roam-audio@250d3c7883ba67909a1a4d670f6db69f4daaf407
+https://github.com/anulman/pi-roam-voice@90f234570a74a33c4519c6325b166ef93c976c30
 ```
 
 For Music use `https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA` with the exact commit you reviewed. When Audio is absent, you can still play a selected local file manually in the foreground. Music does not switch to a second player if Audio is disabled, incompatible or disconnected. Installing a plugin grants it access to your Pi. Wait until calls are idle because plugin changes can disconnect open pages.
+
+## Choose an output
+
+With matching Audio installed, opening the music note checks available speakers. It doesn’t start playback or ask for microphone access. Expand **Audio output** to see the devices your browser exposes. During direct playback, choose an available speaker or use **Open system picker** if offered. **Requested** means the browser accepted the request, not that sound reached the device. If names are hidden, choices are disabled, or you’re sharing Voice output, use the system’s audio controls. You can always leave the output unchanged.
+
+When you’ve allowed music access for this chat, you can ask for a **Play** button in the conversation. The button needs a nonempty, idle or paused queue and a tap in this tab. If you change the queue or revoke access, an old button can’t start a different selection.
 
 ## Try it
 

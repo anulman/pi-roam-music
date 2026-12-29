@@ -162,12 +162,11 @@ export default defineFacet((host, self) => {
 				<Mini player={player} person={person} icon={<Note />} />
 				{where.session && where.conversation !== undefined && (
 					<CommandControls
+						player={player}
 						panel={panel}
 						key={`${person}:${player.generation}`}
 						person={person}
 						library={player.library.remembered && memory.person === person ? libraryId(memory.value) : undefined}
-						revokeAccess={player.revokeAccess}
-						control={player.control}
 						session={where.session}
 						conversation={where.conversation}
 					/>

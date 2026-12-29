@@ -5,6 +5,7 @@ import { type ReactNode, useContext, useEffect, useMemo, useRef, useState, useSy
 import { filterTracks, type Search } from "./discovery.ts";
 import { local } from "./local.ts";
 import { LockScreen, NowPlaying } from "./now-playing.tsx";
+import { OutputPicker } from "./output-picker.tsx";
 import styles from "./player.module.css";
 import type { Player } from "./player.ts";
 import type { Provider, SourceProps, Track } from "./provider.ts";
@@ -121,6 +122,7 @@ function Controls({ player }: { player: Player }) {
 export function Mini({ player, person, icon }: { player: Player; person: string; icon: ReactNode }) {
 	useSyncExternalStore(player.subscribe, player.snapshot);
 	const popup = usePopup();
+	const devices = player.devices();
 	if (!player.belongsTo(person)) return null;
 	const active = player.phase === "playing" && !player.waitingForOutput;
 	const state = active ? "Playing" : player.phase === "loading" ? "Loading" : player.track ? "Paused" : "Idle";
@@ -130,6 +132,9 @@ export function Mini({ player, person, icon }: { player: Player; person: string;
 			<Popover.Trigger
 				aria-label={`Music · ${state}`}
 				className={styles.note}
+				onClick={(e) => {
+					if (e.nativeEvent.isTrusted && !popup.open) void devices?.prepare(e.nativeEvent);
+				}}
 				data-music-toggle={active ? "playing" : "idle"}
 			>
 				{icon}
@@ -154,6 +159,7 @@ export function Mini({ player, person, icon }: { player: Player; person: string;
 								Music settings
 							</button>
 						</div>
+						{devices && <OutputPicker devices={devices} />}
 						{count > 0 && (
 							<details>
 								<summary>Queue ({count})</summary>

@@ -2,6 +2,6 @@
 	"name": "anulman.music",
 	"title": "Pi Roam Music",
 	"description": "Listen to your own audio library in this tab. Connect in Settings and control playback from the composer.",
-	"version": "0.16.0",
+	"version": "0.17.0",
 	"requires": ["pi.preferences", "pi.transcript", "pi.harness", "pi.sessions"]
 }

@@ -1,3 +1,4 @@
+import type { ClientDevices } from "./device-contract.ts";
 export interface MediaFile {
 	size: number;
 	mime: string;
@@ -46,6 +47,7 @@ export type DriverEventName =
 	| "sourcechange"
 	| "ready";
 export interface Driver extends EventTarget {
+	readonly devices?: ClientDevices;
 	addEventListener(
 		type: DriverEventName,
 		listener: (event: DriverEvent) => void,

@@ -1,5 +1,9 @@
 # Changes
 
+## [0.17.0]
+
+Open **Audio output** from the music note to check speakers or request a direct playback destination. A Play button in chat can start the authorized queue with a tap.
+
 ## [0.16.0]
 
 Music now provides a queue and bounded byte ranges to Pi Roam Audio. Use Play with or without Voice. With the matching Voice build, start Voice before playback to enable speech ducking. Local and Dropbox files no longer have a whole-file size limit. Without Audio, manual playback is limited to files you selected locally.

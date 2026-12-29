@@ -2,9 +2,11 @@ import { checkValue, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { useAction, useHeld } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { authorizePlayCard } from "../play-card.ts";
+import type { Player } from "../player.ts";
 import { parseReply } from "./access.ts";
 import { issue, matches, type Receipt } from "./consent.ts";
-import { type Command, Control, MusicReceiver, type Request } from "./contract.ts";
+import { Control, MusicReceiver, type Request } from "./contract.ts";
 import { ForgetAccess, useSavedAccess } from "./saved.tsx";
 import { pairingSlot } from "./slot.ts";
 
@@ -41,20 +43,20 @@ export function AccessSettings({ panel, person }: { panel: AccessPanel; person: 
 	);
 }
 type Props = {
+	player: Player;
 	panel: AccessPanel;
 	session: SessionId;
 	conversation: ConversationKey;
 	person: string;
 	library?: string;
-	revokeAccess: () => void;
-	control: (command: Command) => string;
 };
 type Binding = { tab: string; intent: "once" } | { tab: string; intent: "remember" | "restore"; receipt: Receipt };
 export function CommandControls(props: Props) {
 	return <Pair key={JSON.stringify([props.person, props.session, props.conversation, props.library])} {...props} />;
 }
 function Pair(props: Props) {
-	const { session, conversation, person, library, control, revokeAccess } = props;
+	const { session, conversation, person, library, player } = props;
+	const { control, revokeAccess } = player;
 	const { saved, ready, local, forget, error } = useSavedAccess(person);
 	const [binding, setBinding] = useState<Binding>();
 	const [note, setNote] = useState("");
@@ -78,6 +80,19 @@ function Pair(props: Props) {
 		setRemember(false);
 	}, [revokeAccess]);
 	const eligible = matches(saved, props);
+	const devices = useSyncExternalStore(player.subscribe, player.devices);
+	useLayoutEffect(() => {
+		if (!devices || !binding || !paired || !active || revoked) return;
+		return authorizePlayCard(
+			player,
+			devices,
+			{ session, conversation },
+			() =>
+				connected.current &&
+				slot.owns(binding.tab) &&
+				(binding.intent === "once" || local.read()?.id === binding.receipt.id),
+		);
+	}, [devices, binding, paired, active, revoked, local, player, session, conversation]);
 	useLayoutEffect(() => {
 		if (!ready || attempted.current) return;
 		attempted.current = true;
