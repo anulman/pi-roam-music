@@ -17,10 +17,25 @@ function silence() {
 	return new Blob([data], { type: "audio/wav" });
 }
 
+function playbackState() {
+	try {
+		return globalThis.navigator?.mediaSession?.playbackState;
+	} catch {
+		return undefined;
+	}
+}
+
 export class PreparedAudio {
 	#audio: HTMLAudioElement | undefined = new Audio();
 	#url = URL.createObjectURL(silence());
 	#ready = false;
+	#paused = false;
+	claimPause() {
+		const proven = this.#paused;
+		this.#paused = false;
+		return this.#audio?.paused === true && this.#ready && proven && playbackState() === "paused";
+	}
+
 	#timer?: ReturnType<typeof setTimeout>;
 	constructor() {
 		const audio = this.#audio!;
@@ -31,7 +46,15 @@ export class PreparedAudio {
 				.play()
 				.then(() => {
 					if (this.#audio !== audio) return;
+					const before = playbackState();
+					const playing = !audio.paused;
 					audio.pause();
+					this.#paused =
+						playing &&
+						before !== undefined &&
+						before !== "paused" &&
+						audio.paused &&
+						playbackState() === "paused";
 					this.#release();
 					this.#ready = true;
 				})
@@ -56,7 +79,7 @@ export class PreparedAudio {
 		}
 	};
 	take() {
-		if (!this.#ready) return;
+		if (!this.#ready || !this.#audio?.paused) return;
 		const audio = this.#audio;
 		this.#audio = undefined;
 		return audio;

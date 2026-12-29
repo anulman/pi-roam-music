@@ -7,7 +7,14 @@ import type { Library, Track } from "./provider.ts";
 import { Expired } from "./providers/cloud/dropbox.ts";
 import { Queue } from "./queue.ts";
 import { QueueJournal, type QueueStore, restoreQueue } from "./queue-memory.ts";
-import { type AudioClient, decodeShared, type OutputLoss, type SharedOutput, type SharedTrack } from "./shared.ts";
+import {
+	type AudioClient,
+	type CommandStart,
+	decodeShared,
+	type OutputLoss,
+	type SharedOutput,
+	type SharedTrack,
+} from "./shared.ts";
 
 const outputHoldMs = 12000;
 const driftSeconds = 0.25;
@@ -75,14 +82,30 @@ export class Player {
 		this.#pendingAudio?.dispose();
 		this.#pendingAudio = undefined;
 	}
+	#pendingStart?: CommandStart;
+	#requestStart(output: SharedOutput, request: AbortController) {
+		if (!this.#opted || this.#manualStop || this.#gate || systemPaused(false)) return;
+		const token = output.requestStart?.(request.signal, this.#spare?.claimPause() === true);
+		if (!token || token.signal.aborted) return;
+		this.#pendingStart = token;
+		token.signal.addEventListener(
+			"abort",
+			() => {
+				if (this.#pendingStart === token) this.#blocked("Voice playback request expired.");
+			},
+			{ once: true, signal: request.signal },
+		);
+		return token;
+	}
 	#canPlayPrepared() {
 		const route = this.#preparedRoute;
 		return (
 			!route ||
-			(!this.#hidden() &&
-				route.output === this.#output &&
+			(route.output === this.#output &&
 				route.output.epoch === route.epoch &&
-				route.output.available === true)
+				(this.#pendingStart
+					? this.#hidden() && !this.#pendingStart.signal.aborted && !systemPaused(false)
+					: !this.#hidden() && route.output.available === true))
 		);
 	}
 
@@ -210,6 +233,7 @@ export class Player {
 		closed: (output) => {
 			if (this.#output !== output) return;
 			this.#output = undefined;
+			if (this.#pendingStart) this.#blocked("Voice output ended.");
 			this.#spare?.dispose();
 			this.#spare = undefined;
 			if (this.#preparedRoute?.output === output) {
@@ -249,9 +273,13 @@ export class Player {
 			this.#resumeAt = this.#sharedHold ?? this.#decoded.position();
 		this.#dropDecoded();
 		if (blob && request && !request.signal.aborted) {
+			if (this.#pendingStart) {
+				this.#stop(this.#retain());
+				this.#request = new AbortController();
+			}
 			this.#fetching = false;
 			this.#manualStop = true;
-			this.#cueMedia(blob, request);
+			this.#cueMedia(blob, this.#request!);
 		}
 		if (talk) this.pause(true);
 		else this.#blocked(reason);
@@ -260,8 +288,8 @@ export class Player {
 		const quiet = this.speech.enabled && this.speech.quiet;
 		if (!track.gain?.(quiet ? 0.2 : 1)) track.quiet(quiet);
 	}
-	#playShared(track: SharedTrack) {
-		if (this.#hidden()) {
+	#playShared(track: SharedTrack, token?: CommandStart) {
+		if (this.#hidden() !== !!token) {
 			this.#manualRoute("Return to the foreground.");
 			return;
 		}
@@ -303,7 +331,7 @@ export class Player {
 			this.#set("playing", waiting ? "Voice output paused. Waiting for system audio." : "");
 		};
 		try {
-			if (!track.play(offset, end, interrupt, hold)) {
+			if (!track.play(offset, end, interrupt, hold, token)) {
 				interrupt();
 				return;
 			}
@@ -487,7 +515,10 @@ export class Player {
 	};
 	#set(phase: Phase, error = "") {
 		this.phase = phase;
-		if (phase === "playing" && !this.waitingForOutput) this.#started = true;
+		if (phase === "playing" && !this.waitingForOutput) {
+			this.#started = true;
+			this.#spare?.claimPause();
+		}
 		if (phase !== "loading") this.#clearDeadline();
 		if (phase === "playing" && !this.waitingForOutput) this.#prepareNext();
 		this.error = error;
@@ -742,6 +773,7 @@ export class Player {
 		if (next) this.#ahead = new NextFile(next);
 	}
 	#stop(keepElement = false, ended = false) {
+		this.#pendingStart = undefined;
 		this.#started = false;
 		this.#heldSeek = undefined;
 		this.#lastProgress = 0;
@@ -796,6 +828,7 @@ export class Player {
 		this.queueMessage = "";
 		this.#resumeAt = 0;
 		this.#gate = undefined;
+		this.#manualStop = false;
 		this.#generation++;
 		this.#permission++;
 		this.#preparingFor = undefined;
@@ -829,7 +862,7 @@ export class Player {
 	#agentStart?: number;
 	control = (command: Command): string => {
 		const before = this.#intent;
-		const result = this.execute(command);
+		const result = this.#execute(command, true);
 		if (this.#intent !== before && this.phase === "loading") this.#agentStart = this.#intent;
 		return JSON.stringify(result);
 	};
@@ -838,9 +871,21 @@ export class Player {
 		this.#agentStart = undefined;
 	};
 	execute(command: Command): object {
+		return this.#execute(command, false);
+	}
+	#execute(command: Command, authorized: boolean): object {
 		const tracks = this.library?.tracks;
 		if (!tracks?.length) return { error: "unavailable" };
 		const { cmd } = command;
+		const hidden = authorized && !!this.#output && this.#hidden();
+		if (hidden && this.#manualStop && (cmd === "play" || cmd === "resume" || cmd === "start"))
+			return { error: "unavailable" };
+		if (
+			hidden &&
+			(this.phase === "playing" || this.phase === "loading") &&
+			(cmd === "start" || cmd === "next" || cmd === "previous" || (cmd === "play" && command.query !== undefined))
+		)
+			return { error: "unavailable" };
 		switch (cmd) {
 			case "search":
 				return discover(tracks, command.search ?? {});
@@ -854,6 +899,7 @@ export class Player {
 			case "insertNext": {
 				const error = this.queue.edit(command, tracks);
 				if (error) return { error };
+				if (this.#pendingStart && this.track) this.pause();
 				if (this.queue.current < 0) {
 					this.#resumeAt = 0;
 					this.#stop(cmd !== "clear" && this.#retain());
@@ -865,7 +911,7 @@ export class Player {
 				if (command.revision !== this.queue.revision) return { error: "stale" };
 				const position = command.position ?? 0;
 				if (!this.queue.entries[position]) return { error: "invalid" };
-				void this.select(position);
+				void this.select(position, false, 0, hidden);
 				return this.queueState();
 			}
 			case "pause":
@@ -894,10 +940,10 @@ export class Player {
 								),
 							);
 					if (matches.length !== 1) return { error: matches.length ? "ambiguous" : "no_match" };
-					this.playOnly(matches[0]);
+					this.playOnly(matches[0], hidden);
 				} else {
 					if (!this.queue.entries.length) return { error: "unavailable" };
-					if (this.phase !== "playing" && this.phase !== "loading") void this.#start();
+					if (this.phase !== "playing" && this.phase !== "loading") void this.#start(false, hidden);
 				}
 				break;
 			}
@@ -919,9 +965,9 @@ export class Player {
 		}
 		return { accepted: true };
 	}
-	playOnly(track: Track) {
+	playOnly(track: Track, explicit = false) {
 		const response = this.execute({ cmd: "replace", ids: [track.id] });
-		if (!("error" in response)) void this.select(0);
+		if (!("error" in response)) void this.select(0, false, 0, explicit);
 	}
 	#advance() {
 		const next = this.queue.current + 1;
@@ -946,7 +992,7 @@ export class Player {
 			(!gate.output || (gate.output.available && gate.epoch === gate.output.epoch))
 		);
 	}
-	async select(index: number, advance = false, offset = 0) {
+	async select(index: number, advance = false, offset = 0, explicit = false) {
 		const cached = index === this.queue.current && this.#gate && this.#gate !== "tap" ? this.#gate.blob : undefined;
 		if (!this.queue.cue(index)) return;
 		this.#resumeAt = offset;
@@ -954,13 +1000,29 @@ export class Player {
 		const next = this.#ahead?.track === track ? this.#ahead : undefined;
 		if (next) this.#ahead = undefined;
 		if (this.#gate && !this.#hidden() && !this.#canRetryCue()) this.#gate = "tap";
-		const candidate = this.#gate !== "tap" && !this.#hidden() ? this.#output : undefined;
-		const epoch = candidate?.epoch;
-		this.#stop(this.#retain() || (!candidate && advance), !candidate && advance);
-		if (!this.#gate && (!this.#warm || this.#output) && this.#hidden())
-			this.#gate = { output: this.#output, epoch: this.#output?.epoch };
+		if (
+			this.#gate &&
+			this.#gate !== "tap" &&
+			this.#hidden() &&
+			(this.#gate.output !== this.#output || this.#gate.epoch !== this.#output?.epoch)
+		)
+			explicit = false;
+		const outputAtStart = this.#gate !== "tap" && (!this.#hidden() || explicit) ? this.#output : undefined;
+		this.#stop(this.#retain() || (!outputAtStart && advance), !outputAtStart && advance);
 		const request = next?.request ?? new AbortController();
 		this.#request = request;
+		const token =
+			explicit && outputAtStart && this.#hidden() ? this.#requestStart(outputAtStart, request) : undefined;
+		const candidate = token || !this.#hidden() ? outputAtStart : undefined;
+		const epoch = candidate?.epoch;
+		const revision = this.queue.revision;
+		const changed = () =>
+			candidate !== this.#output ||
+			candidate?.epoch !== epoch ||
+			this.#hidden() !== !!token ||
+			(token && (token.signal.aborted || revision !== this.queue.revision || systemPaused(false)));
+		if (!token && !this.#gate && (!this.#warm || this.#output) && this.#hidden())
+			this.#gate = { output: this.#output, epoch: this.#output?.epoch };
 		this.#fetching = true;
 		this.#set("loading");
 		this.#watch(45000);
@@ -968,7 +1030,7 @@ export class Player {
 			const blob = cached ?? next?.ready ?? (await (next ? next.pending : track.load(request.signal)));
 			if (request.signal.aborted || this.#expire()) return;
 			if (!blob?.size || blob.size > limit) throw Error("size");
-			if (candidate && (candidate !== this.#output || epoch !== candidate.epoch || this.#hidden())) {
+			if (candidate && changed()) {
 				this.#fetching = false;
 				this.#cueMedia(blob, request);
 				this.#blocked(
@@ -977,10 +1039,10 @@ export class Player {
 				return;
 			}
 			const output = candidate === this.#output ? candidate : undefined;
-			if (output && !this.#gate && !this.#hidden()) {
+			if (output && !this.#gate) {
 				this.#decoding = output;
 				this.#original = blob;
-				const result = await decodeShared(output, blob, request.signal, epoch!).catch(() => ({
+				const result = await decodeShared(output, blob, request.signal, epoch!, token).catch(() => ({
 					browser: false,
 					reason: "Could not read audio for Voice output.",
 				}));
@@ -989,21 +1051,17 @@ export class Player {
 					return;
 				}
 				this.#decoding = undefined;
-				if (epoch !== output.epoch || this.#hidden()) {
+				if (changed()) {
 					if ("dispose" in result) result.dispose();
 					this.#manualRoute("Voice output changed during decode.");
 					return;
 				}
 				if ("reason" in result) {
-					const prepared =
-						result.browser && output.available === true
-							? this.#warm
-								? this.#audio
-								: this.#spare?.take()
-							: undefined;
+					const prepared = result.browser ? this.#fallback(output, request.signal, token) : undefined;
+					if (request.signal.aborted) return;
 					if (!prepared) {
 						this.#manualRoute(
-							output.available === false ? "Voice output unavailable or suspended." : result.reason,
+							!token && !output.available ? "Voice output unavailable or suspended." : result.reason,
 						);
 						return;
 					}
@@ -1017,14 +1075,15 @@ export class Player {
 				}
 				this.#fetching = false;
 				this.#decoded = result;
-				this.#playShared(result);
+				this.#pendingStart = undefined;
+				this.#playShared(result, token);
 				return;
 			}
 			this.#fetching = false;
 			this.#cueMedia(blob, request);
 			if (this.#gate && this.#gate !== "tap") {
 				this.#gate.blob = blob;
-				this.pause();
+				this.queue.invalidate();
 				this.#set("paused", "Track cued in background. Return to Pi and tap Play or ask to play again.");
 				return;
 			}
@@ -1032,6 +1091,13 @@ export class Player {
 		} catch (error) {
 			if (!request.signal.aborted) this.#fail(error);
 		}
+	}
+	#fallback(output: SharedOutput, signal: AbortSignal, token?: CommandStart) {
+		if (token) {
+			const allow = output.usePrepared;
+			if (!this.speech.canAttachWithoutOpening || !allow?.call(output, signal, token)) return;
+		} else if (!output.available) return;
+		return this.#warm ? this.#audio : this.#spare?.take();
 	}
 	#cueMedia(blob: Blob, request: AbortController) {
 		if (this.#url) URL.revokeObjectURL(this.#url);
@@ -1070,6 +1136,10 @@ export class Player {
 			if (!request.signal.aborted && this.#audio === audio && audio.error !== null) this.#fail();
 		};
 		audio.onpause = () => {
+			if (this.#pendingStart && this.#audio === audio && audio.paused && !request.signal.aborted) {
+				this.#blocked("Browser paused music.");
+				return;
+			}
 			if (!request.signal.aborted && this.#audio === audio && audio.paused && this.phase === "playing") {
 				if (!this.#manualStop && audio.ended && this.#outputUnavailable()) {
 					this.#blocked("Track ended during interruption.");
@@ -1086,6 +1156,7 @@ export class Player {
 		audio.onplaying = () => {
 			if (request.signal.aborted || this.#audio !== audio || audio.paused || this.#expire()) return;
 			if (this.#manualStop || this.#gate) audio.pause();
+			else if (this.#pendingStart) return;
 			else if (this.phase === "loading" && !this.#canPlayPrepared())
 				this.#blocked("Voice output changed during browser playback.");
 			else if (this.#hold) this.#routeChanged();
@@ -1119,9 +1190,13 @@ export class Player {
 		);
 	}
 	play = () => this.#start(true);
-	async #start(tapped = false) {
+	async #start(tapped = false, explicit = false) {
 		if (this.#fetching) return;
+		if (explicit && this.#warm && this.#audio?.ended && !this.#gate)
+			return this.select(this.queue.current, false, 0, true);
 		if (!tapped && this.#gate && this.#gate !== "tap") {
+			if (explicit && this.#output && this.#gate.output === this.#output && this.#gate.epoch === this.#output.epoch)
+				return this.select(this.queue.current, false, this.position, true);
 			if (!this.#canRetryCue()) return;
 			if (this.#output) return this.select(this.queue.current, false, this.position);
 			this.#gate = undefined;
@@ -1134,9 +1209,9 @@ export class Player {
 		if (!audio || !this.#url) {
 			if (this.#gate && !tapped) return;
 			if (tapped && !this.#hidden()) this.#gate = undefined;
-			return this.select(Math.max(0, this.queue.current), false, this.#resumeAt);
+			return this.select(Math.max(0, this.queue.current), false, this.#resumeAt, explicit);
 		}
-		if (!tapped && (this.#gate || (!this.#warm && this.#hidden()))) {
+		if (!tapped && (this.#gate || (!this.#warm && this.#hidden() && !this.#pendingStart))) {
 			this.#blocked(this.#hidden() ? "Track cued in background." : "Manual Play required.");
 			return;
 		}
@@ -1160,6 +1235,7 @@ export class Player {
 		this.#manualStop = false;
 		const agent = this.#agentStart === this.#intent;
 		const intent = ++this.#intent;
+		const start = this.#pendingStart;
 		if (agent) this.#agentStart = intent;
 		this.#set("loading");
 		this.#watch(8000);
@@ -1188,9 +1264,11 @@ export class Player {
 					}
 				}
 				await audio.play();
+				if (start && this.#intent !== intent && this.#audio !== audio && !audio.paused) audio.pause();
 			}
 			if (this.#intent === intent && !this.#expire()) {
-				if (!this.#canPlayPrepared()) this.#blocked("Voice output changed during browser playback.");
+				if (!this.#canPlayPrepared() || (this.#pendingStart && !this.#pendingStart.finish()))
+					this.#blocked("Voice output changed during browser playback.");
 				else if (this.#hold) this.#routeChanged();
 				else if (audio.paused) this.#interrupted();
 				else if (this.speech.suspended)
@@ -1198,6 +1276,7 @@ export class Player {
 						this.speech.state === "interrupted" ? "Music output interrupted." : "Music output suspended.",
 					);
 				else {
+					this.#pendingStart = undefined;
 					this.#warm = true;
 					this.#set("playing");
 				}
@@ -1239,7 +1318,10 @@ export class Player {
 		this.queue.invalidate();
 		this.#manualStop = true;
 		++this.#intent;
-		if (this.#decoded) {
+		if (this.#pendingStart) {
+			this.#stop();
+			this.#gate = "tap";
+		} else if (this.#decoded) {
 			clearInterval(this.#progress);
 			this.#decoded.pause();
 			if (this.phase !== "paused" && this.phase !== "talking")

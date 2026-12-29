@@ -100,6 +100,9 @@ export class SpeechGain {
 	get state(): string | undefined {
 		return this.#source ? this.#context?.state : undefined;
 	}
+	get canAttachWithoutOpening() {
+		return this.state === "running" || (!this.enabled && !this.#source);
+	}
 	get suspended() {
 		return !!this.#source && this.#context?.state !== "running";
 	}

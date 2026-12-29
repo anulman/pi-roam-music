@@ -1,4 +1,8 @@
 export type OutputLoss = "timeout" | "interrupted" | "drift" | "closed" | "ended" | "blocked";
+export interface CommandStart {
+	readonly signal: AbortSignal;
+	finish(): boolean;
+}
 export interface SharedTrack {
 	readonly duration: number;
 	position(): number;
@@ -7,6 +11,7 @@ export interface SharedTrack {
 		end: () => void,
 		interrupt: (reason?: OutputLoss) => void,
 		hold?: (waiting: boolean) => void,
+		token?: object,
 	): boolean;
 	pause(): void;
 	gain?(value: number): boolean;
@@ -18,7 +23,9 @@ export interface SharedOutput {
 	readonly available: boolean;
 	readonly sampleRate: number;
 	revoke(): void;
-	decode(data: ArrayBuffer, signal: AbortSignal): Promise<SharedTrack>;
+	requestStart?(signal: AbortSignal, primerPaused?: boolean): CommandStart | undefined;
+	usePrepared?(signal: AbortSignal, token: object): boolean;
+	decode(data: ArrayBuffer, signal: AbortSignal, token?: object): Promise<SharedTrack>;
 }
 export const encodedLimit = 32 * 1024 * 1024;
 const pcmLimit = 64 * 1024 * 1024;
@@ -77,6 +84,7 @@ export async function decodeShared(
 	blob: Blob,
 	signal: AbortSignal,
 	epoch: number,
+	token?: object,
 ): Promise<Fallback | SharedTrack> {
 	if (blob.size > encodedLimit) return { browser: true, reason: "File exceeds the 32 MiB Voice limit." };
 	signal.throwIfAborted();
@@ -88,7 +96,7 @@ export async function decodeShared(
 		return { browser: true, reason: seconds ?? "Voice needs supported FLAC or PCM WAV." };
 	let track: SharedTrack;
 	try {
-		track = await output.decode(bytes, signal);
+		track = await output.decode(bytes, signal, token);
 	} catch (error) {
 		if (error instanceof DOMException && error.name === "QuotaExceededError")
 			return { browser: false, reason: "Browser audio memory limit reached." };

@@ -411,3 +411,60 @@ test("revoking agent access cancels a pending agent start, not a manual selectio
 		p.disconnect();
 	}
 });
+
+test("a fresh hidden Play can use a cue once; browser refusal does not retry", async () => {
+	const p = setup(track("a"));
+	const page = { visibilityState: "visible" };
+	Object.defineProperty(globalThis, "document", { value: page, configurable: true });
+	let grants = 0;
+	try {
+		p.configureShared("owner", true);
+		p.receiver.prepare();
+		p.receiver.gesture?.();
+		await tick();
+		const primer = AudioDouble.all.at(-1)!;
+		const token = { signal: new AbortController().signal, finish: () => true };
+		p.receiver.ready({
+			epoch: 3,
+			sampleRate: 48000,
+			available: false,
+			revoke() {},
+			requestStart() {
+				grants++;
+				return token;
+			},
+			usePrepared(_, proof) {
+				return proof === token;
+			},
+			async decode() {
+				throw Error("unsupported");
+			},
+		});
+		page.visibilityState = "hidden";
+		p.execute({ cmd: "play" });
+		await tick();
+		assert.equal(grants, 0);
+		assert.equal(p.queueState().needsTap, true);
+		let calls = 0;
+		primer.play = async () => {
+			calls++;
+			throw new DOMException("denied", "NotAllowedError");
+		};
+		p.control({ cmd: "play" });
+		await tick();
+		assert.equal(grants, 1);
+		assert.equal(calls, 1);
+		assert.equal(p.phase, "paused");
+		p.control({ cmd: "play" });
+		await tick();
+		page.visibilityState = "visible";
+		p.lifecycle();
+		await tick();
+		assert.equal(grants, 1);
+		assert.equal(calls, 1);
+		assert.equal(primer.paused, true);
+	} finally {
+		p.disconnect();
+		Reflect.deleteProperty(globalThis, "document");
+	}
+});

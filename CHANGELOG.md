@@ -1,5 +1,9 @@
 # Changes
 
+## [0.12.0]
+
+A new Play or queue Start request can use the running output prepared by Start Voice while Pi is in the background. For tracks that need browser playback, Music can reuse the same player and running speech gain. A hidden track change no longer stops a song on the attached route to cue another.
+
 ## [0.11.0]
 
 Start Voice can prepare playback directly with the matching Audio and Voice commits. No second setup step. A saved Off stays Off. Library, queue and chat permissions are unchanged.

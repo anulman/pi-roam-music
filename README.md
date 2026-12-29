@@ -13,8 +13,8 @@ pi-roam plugin install https://github.com/anulman/pi-roam-music
 For optional shared playback, install all three repositories by explicit HTTPS commit, not a branch, tag or folder. Use the following [Audio](https://github.com/anulman/pi-roam-audio) and [Voice](https://github.com/anulman/pi-roam-voice) commits with this Music release:
 
 ```text
-https://github.com/anulman/pi-roam-audio@5a91e5608b56054cc873043d253a0fb05c85fa21
-https://github.com/anulman/pi-roam-voice@df70697bf77b6e850eccaedeb3d1199671efb4bd
+https://github.com/anulman/pi-roam-audio@1644eedb7ee195ac21fc019a2e28e95ba5581f35
+https://github.com/anulman/pi-roam-voice@7b63cc652ed065096863aa987a1ecf06b1c57c6f
 ```
 
 For Music use `https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA` with the exact commit you reviewed. Unpinned Music supports standalone playback. Installing a plugin grants it access to your Pi. Wait until calls are idle because plugin changes can disconnect open pages.
@@ -32,7 +32,9 @@ In Settings and Now Playing, drag the scrubber or focus it and use the arrow key
 
 Your browser must support the codec. A file can be up to 64 MiB. The player loads a whole file and, while playing, fetches just the next queued file into memory (also up to 64 MiB). Foreground advances can reuse the same browser element and gain route. A slow connection can still cause a gap. A blocked or deferred start keeps the cue: tap **Play**. If loading times out, tap **Retry**.
 
-**After reload, if Pi is in the background:** the first requested song loads and stays cued. Bring that same tab forward and tap **Play**, or ask again to play the cue. Returning alone does nothing. A fresh request can use the same available output and loaded file if Music deferred playback solely because the tab was hidden. It cannot unlock a suspended route or bypass a denied playback attempt. Do not rebuild the queue. Restoring a preference or granting agent access is not a browser playback gesture. The agent sees `needsTap` on a cold background queue start or inspection of a blocked cue. After denial, returning to Pi or sending Resume does not retry playback. A new explicit Play tap can start both the Music graph and its media element in the same click. Voice output is independent; use its own audio prompt if needed. A background Next request can stop the current song and leave the next one cued. Automatic background succession is not supported.
+**When Pi is in the background:** after Start Voice has prepared an output in this tab, a new authorized Play or queue Start request can use that same running output. The request expires after 10 seconds, including file loading. It cannot wake suspended audio, bypass Pause or retry a browser denial. If a song is already playing on the attached route, a hidden request to change tracks leaves it playing. Return to Pi to switch songs.
+
+After a reload, restoring a library or chat permission never starts music. If a track is cued, bring that tab forward and tap **Play**. If Music deferred playback solely because the tab was hidden, you can also ask to play the cue again. Returning alone does nothing.
 
 When a track has already played, Music can reuse its element for another selection or a replacement queue in the same connected tab. Browsers may still block it. See WebKit’s [gesture explanation](https://webkit.org/blog/6784/new-video-policies-for-ios/) and [per-element guidance for Safari on macOS](https://webkit.org/blog/7734/auto-play-policy-changes-for-macos/); neither guarantees iPhone background playback.
 
@@ -60,7 +62,7 @@ Music contributes a client to the optional `anulman.audio/clients` v2 registry u
 
 With the matching releases, shared tracks use the mixer’s finite playback lane. Music requests gain 1 or 0.2 directly on the decoded track, falling back to the v1 quiet switch only when gain is unavailable or declined. Music does not acquire an independent PCM scheduling lease or receive a microphone, audio context or other clients’ data. Ordinary browser playback remains separate.
 
-The shared path accepts FLAC with known STREAMINFO length and simple PCM WAV (mono/stereo, at most 32 MiB encoded). It checks declared frames at source and output rates before decoding and checks the actual decoded buffer against 64 MiB. Only one decode runs at a time. Headers are not a hard cap on a browser decoder's temporary allocations or malformed media. Use trusted files. Longer FLAC recordings commonly need the browser player. On an authorized foreground request, a prepared element can handle these when Voice output is still available. Otherwise tap Play. Local status distinguishes size limits, unsupported formats, unavailable output and browser denials.
+The shared path accepts FLAC with known STREAMINFO length and simple PCM WAV (mono/stereo, at most 32 MiB encoded). It checks declared frames at source and output rates before decoding and checks the actual decoded buffer against 64 MiB. Only one decode runs at a time. Headers are not a hard cap on a browser decoder's temporary allocations or malformed media. Use trusted files. Longer FLAC recordings commonly need the browser player. On an authorized foreground request, a prepared element can handle these when Voice output is still available. For a hidden request, the browser player must already be prepared. With speech ducking on, this requires the running gain route of a previously played browser track. A silent preparation alone is not enough. Otherwise return to Pi and tap Play. Local status distinguishes size limits, unsupported formats, unavailable output and browser denials.
 
 ## Browse and queue
 
