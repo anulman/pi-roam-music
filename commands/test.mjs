@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { basename } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
 import { MyPreferences } from "@earendil-works/pi-roam/v1/preferences";
@@ -139,7 +140,14 @@ test(
 );
 
 test("a real Roam worker dispatches a scripted personal command", { timeout: 60000 }, async (t) => {
-	const server = await testServer({ plugins: [process.env.MUSIC_PLUGIN ?? process.cwd(), TEST_MODEL_PROVIDER] }, ctx);
+	const music = process.env.MUSIC_PLUGIN ?? process.cwd();
+	const server = await testServer({ plugins: [music, TEST_MODEL_PROVIDER] }, ctx);
+	const withoutDebug = [
+		{
+			kind: "host",
+			error: { kind: "registry_undeclared", plugins: [basename(music)], registry: "anulman.debug.catalog" },
+		},
+	];
 	t.after(() => server.close(ctx));
 	const by = await owner(server, ctx);
 	const pi = (await thingsStore(server.host, ctx)).pi;
@@ -183,7 +191,7 @@ test("a real Roam worker dispatches a scripted personal command", { timeout: 600
 			ctx,
 		);
 		for (let i = 0; i < 120 && !receiver.pending.value; i++) await new Promise((r) => setTimeout(r, 50));
-		assert.deepEqual(server.errors, []);
+		assert.deepEqual(server.errors, withoutDebug);
 		assert.ok(receiver.pending.value);
 		let last = receiver.pending.value;
 		assert.deepEqual(await receiver.take({ id: last }, c), { cmd: "pause" });
@@ -209,7 +217,7 @@ test("a real Roam worker dispatches a scripted personal command", { timeout: 600
 			assert.deepEqual(await receiver.take({ id: last }, c), command);
 			assert.equal(await receiver.reply({ id: last, value: response }, c), true);
 		}
-		assert.deepEqual(server.errors, []);
+		assert.deepEqual(server.errors, withoutDebug);
 	}, ctx);
 });
 const state = { revision: 151, total: 2, phase: "idle", current: -1 };

@@ -1,12 +1,11 @@
-import {inspect} from "./debug-web.ts";
 import { contribute, defineFacet, plugin, Translations } from "@earendil-works/pi-roam/v1";
 import { PageConnection, pageHold, useHeld, useMe, useRegistry } from "@earendil-works/pi-roam/v1/web";
 import { preferenceSection } from "@earendil-works/pi-roam/v1/web/preferences";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import { libraryId } from "./commands/consent.ts";
-
 import { AccessPanel, AccessSettings, CommandControls } from "./commands/web.tsx";
+import { inspect } from "./debug-web.ts";
 import type { VoiceActivity } from "./duck.ts";
 import { useDucking, useRequestedSettings, useSharedOutput } from "./duck-setting.ts";
 import { Mini, Music } from "./music.tsx";
@@ -40,7 +39,7 @@ function Note() {
 }
 
 export default defineFacet((host, self) => {
-	inspect(host,self);
+	inspect(host, self);
 	const player = new Player();
 	const panel = new AccessPanel();
 	const memory = new Memory(player);

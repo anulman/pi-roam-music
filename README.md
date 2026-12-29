@@ -13,8 +13,8 @@ pi-roam plugin install https://github.com/anulman/pi-roam-music
 For optional shared playback, install all three repositories by explicit HTTPS commit, not a branch, tag or folder. Use the following [Audio](https://github.com/anulman/pi-roam-audio) and [Voice](https://github.com/anulman/pi-roam-voice) commits with this Music release:
 
 ```text
-https://github.com/anulman/pi-roam-audio@95850259a99c7781d462e7d17396674d2409aa19
-https://github.com/anulman/pi-roam-voice@48d75610d8384fdbddfff3938a7aa34f92444043
+https://github.com/anulman/pi-roam-audio@13129a9f853638f08755e7aa98219821d2ddc21b
+https://github.com/anulman/pi-roam-voice@af98d1fd9483417f079e758fbfa9d61551abf99b
 ```
 
 For Music use `https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA` with the exact commit you reviewed. Unpinned Music supports standalone playback. Installing a plugin grants it access to your Pi. Wait until calls are idle because plugin changes can disconnect open pages.
@@ -124,3 +124,5 @@ For chat-controlled diagnostics, install [Pi Roam Debug](https://github.com/anul
 `https://github.com/anulman/pi-roam-debug@7ad8ef781efb3ca99be24cf2b8264eb5d5d4ddc3`
 
 Collection is off by default. Ask the assistant to turn on debug mode, reproduce the issue, then ask it to read the events. The local buffer rolls over after three minutes. Events read into chat may remain in the conversation after collection stops.
+
+Music works without Debug. When Debug is absent, Pi Roam reports the optional `anulman.debug.catalog` contribution as `registry_undeclared` on the server and ignores it. This does not prevent music commands or grant access to the library.
