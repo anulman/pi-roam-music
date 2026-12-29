@@ -1,5 +1,9 @@
 # Changes
 
+## [0.15.0]
+
+Try native browser playback for Dropbox and local FLAC on the shared Voice output. Start Voice prepares one seekable element for playback, speech ducking and track changes. Music registers system controls in the player frame. Browser and lock-screen support varies. Resume can now start a restored selection at its saved position after an authorized request.
+
 ## [0.14.0]
 
 On a running shared output, continue to the next supported FLAC after a track finishes in the background. Support delivered lock-screen navigation, scrubbing, and Play after a lock-screen Pause. Voice Next and Previous can switch to a queued FLAC without stopping the current track before the replacement is ready. System controls vary by browser and audio route.

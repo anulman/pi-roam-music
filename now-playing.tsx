@@ -137,9 +137,13 @@ export function MediaBridge({ person, player }: { person: string; player: Player
 							seekable: player.seekable,
 						}
 					: undefined;
-			session.update(data, (action, seconds) => {
-				if (key && request) player.remote(request, action, seconds, () => session.owns(key));
-			});
+			session.update(
+				data,
+				(action, seconds) => {
+					if (key && request) player.remote(request, action, seconds, () => session.owns(key));
+				},
+				player.mediaWindow,
+			);
 		};
 		const off = player.subscribe(sync);
 		const offPosition = player.observePosition(() => {

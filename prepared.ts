@@ -17,16 +17,16 @@ function silence() {
 	return new Blob([data], { type: "audio/wav" });
 }
 
-function playbackState() {
+function playbackState(audio: HTMLAudioElement) {
 	try {
-		return globalThis.navigator?.mediaSession?.playbackState;
+		return (audio.ownerDocument?.defaultView?.navigator ?? globalThis.navigator)?.mediaSession?.playbackState;
 	} catch {
 		return undefined;
 	}
 }
 
 export class PreparedAudio {
-	#audio: HTMLAudioElement | undefined = new Audio();
+	#audio?: HTMLAudioElement;
 	#url = URL.createObjectURL(silence());
 	#ready = false;
 	#paused = false;
@@ -34,12 +34,12 @@ export class PreparedAudio {
 	claimPause() {
 		const proven = this.#paused;
 		this.#paused = false;
-		return this.#audio?.paused === true && this.#ready && proven && playbackState() === "paused";
+		return this.#audio?.paused === true && this.#ready && proven && playbackState(this.#audio) === "paused";
 	}
 
 	#timer?: ReturnType<typeof setTimeout>;
-	constructor() {
-		const audio = this.#audio!;
+	constructor(audio = new Audio(), ready?: () => void) {
+		this.#audio = audio;
 		try {
 			audio.src = this.#url;
 			this.#timer = setTimeout(this.dispose, 1500);
@@ -47,7 +47,7 @@ export class PreparedAudio {
 				.play()
 				.then(() => {
 					if (this.#audio !== audio) return;
-					const before = playbackState();
+					const before = playbackState(audio);
 					const playing = !audio.paused;
 					audio.pause();
 					this.#paused =
@@ -55,13 +55,14 @@ export class PreparedAudio {
 						before !== undefined &&
 						before !== "paused" &&
 						audio.paused &&
-						playbackState() === "paused";
+						playbackState(audio) === "paused";
 					if (playing && audio.paused && audio.muted === false) {
 						audio.muted = true;
 						this.#parked = audio.muted;
 					}
 					this.#release();
 					this.#ready = true;
+					ready?.();
 				})
 				.catch(this.dispose);
 		} catch {
@@ -83,6 +84,9 @@ export class PreparedAudio {
 			audio.load();
 		}
 	};
+	get primed() {
+		return this.#ready && this.#audio?.paused;
+	}
 	take() {
 		if (!this.#ready || !this.#audio?.paused) return;
 		const audio = this.#audio;

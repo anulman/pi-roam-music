@@ -14,6 +14,7 @@ type Action = (
 	seconds?: number,
 ) => void;
 type Claim = {
+	view: typeof globalThis;
 	session: MediaSession;
 	metadata: MediaMetadata;
 	handlers: Map<MediaSessionAction, MediaSessionActionHandler>;
@@ -32,9 +33,9 @@ function label(value = "") {
 }
 
 // The page shares one session. Handler ownership isn't readable, so yield on metadata replacement.
-function owns({ session, metadata }: Claim) {
+function owns({ view, session, metadata }: Claim) {
 	try {
-		return globalThis.navigator?.mediaSession === session && session.metadata === metadata;
+		return view.navigator?.mediaSession === session && session.metadata === metadata;
 	} catch {
 		return false;
 	}
@@ -48,9 +49,9 @@ export class MusicSession {
 		const claim = this.#claim;
 		return !!claim && claim.snapshot.key === key && owns(claim);
 	}
-	update(snapshot: Snapshot | undefined, action: Action) {
+	update(snapshot: Snapshot | undefined, action: Action, view: typeof globalThis = globalThis) {
 		let claim = this.#claim;
-		if (claim && (!snapshot || claim.snapshot.key !== snapshot.key || !owns(claim))) {
+		if (claim && (!snapshot || claim.view !== view || claim.snapshot.key !== snapshot.key || !owns(claim))) {
 			this.dispose();
 			claim = undefined;
 		}
@@ -58,17 +59,17 @@ export class MusicSession {
 		if (!claim) {
 			if (!snapshot.playing) return;
 			try {
-				const session = globalThis.navigator?.mediaSession;
+				const session = view.navigator?.mediaSession;
 				// WebKit changes playbackState even for a brief HTML media preparation.
 				if (!session || session.metadata) return;
-				const metadata = new MediaMetadata({
+				const metadata = new view.MediaMetadata({
 					title: label(snapshot.title) || label(snapshot.filename) || "Music",
 					artist: label(snapshot.artist),
 					album: label(snapshot.album),
 				});
 				session.metadata = metadata;
 				if (session.metadata !== metadata) return;
-				claim = { session, metadata, snapshot, action, handlers: new Map(), positioned: false };
+				claim = { view, session, metadata, snapshot, action, handlers: new Map(), positioned: false };
 				this.#claim = claim;
 			} catch {
 				return;

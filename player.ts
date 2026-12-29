@@ -3,6 +3,7 @@ import { discover, filterTracks } from "./discovery.ts";
 import { SpeechGain } from "./duck.ts";
 import { openFlac } from "./flac.ts";
 import { limit } from "./local.ts";
+import { NativeFrame } from "./native-frame.ts";
 import { PreparedAudio } from "./prepared.ts";
 import type { Library, Track } from "./provider.ts";
 import { Expired } from "./providers/cloud/dropbox.ts";
@@ -12,6 +13,7 @@ import {
 	type AudioClient,
 	type CommandStart,
 	decodeShared,
+	type NativeRoute,
 	type OutputLoss,
 	type SharedOutput,
 	type SharedTrack,
@@ -86,6 +88,7 @@ export class Player {
 	readonly speech = new SpeechGain(
 		() => {
 			if (this.#decoded) this.#applyGain(this.#decoded);
+			this.#native?.route.gain(this.speech.enabled && this.speech.quiet ? 0.2 : 1);
 			this.#set(this.phase, this.error);
 		},
 		() => this.#routeChanged(),
@@ -95,6 +98,69 @@ export class Player {
 	#restoring?: AbortSignal;
 	#arming?: number;
 	#permission = 0;
+	#frame?: NativeFrame;
+	#native?: { route: NativeRoute; audio: HTMLAudioElement; primer: boolean };
+	#getNative() {
+		const native = this.#native;
+		return native && this.#audio === native.audio && !!this.#url ? native : undefined;
+	}
+	get mediaWindow() {
+		return this.#getNative()?.audio.ownerDocument.defaultView ?? undefined;
+	}
+	#bindNative() {
+		const output = this.#output,
+			prepared = this.#spare;
+		if (!output?.native || !prepared?.primed || this.#hidden() || !output.available || this.#native) return;
+		const primer = prepared.claimPause();
+		const audio = prepared.take();
+		if (!audio) return;
+		this.#spare = undefined;
+		audio.removeAttribute("src");
+		audio.load();
+		if (!audio.ownerDocument?.defaultView || audio.ownerDocument === document) return;
+		const bind = () => {
+			if (
+				this.#output !== output ||
+				!this.#opted ||
+				this.#native ||
+				this.#hidden() ||
+				!output.available ||
+				!audio.paused ||
+				audio.networkState !== 0 ||
+				audio.readyState !== 0
+			)
+				return;
+			const route = output.native?.(audio);
+			if (!route || route.signal.aborted) return;
+			this.#native = { route, audio, primer };
+			route.signal.addEventListener(
+				"abort",
+				() => {
+					if (this.#native?.route !== route) return;
+					this.#native = undefined;
+					if (this.#audio === audio && this.#url) {
+						this.#resumeAt = this.position;
+						this.#stop();
+						this.#gate = "tap";
+						this.#set("paused", "Shared music output interrupted. Return to Pi and tap Play.");
+					}
+				},
+				{ once: true },
+			);
+			route.gain(this.speech.enabled && this.speech.quiet ? 0.2 : 1);
+		};
+		if (audio.networkState === 0) bind();
+		else {
+			audio.addEventListener("emptied", bind, { once: true });
+			setTimeout(bind, 80);
+		}
+	}
+	#closeFrame() {
+		this.#native?.route.dispose();
+		this.#native = undefined;
+		this.#frame?.dispose();
+		this.#frame = undefined;
+	}
 	#pendingAudio?: PreparedAudio;
 	#spare?: PreparedAudio;
 	#preparedRoute?: { output: SharedOutput; epoch: number; reason: string };
@@ -105,7 +171,8 @@ export class Player {
 	#pendingStart?: CommandStart;
 	#requestStart(output: SharedOutput, request: AbortController) {
 		if (!this.#opted || this.#manualStop || this.#gate || systemPaused(false)) return;
-		const token = output.requestStart?.(request.signal, this.#spare?.claimPause() === true);
+		const token = output.requestStart?.(request.signal, this.#native?.primer ?? this.#spare?.claimPause() === true);
+		if (this.#native) this.#native.primer = false;
 		if (!token || token.signal.aborted) return;
 		this.#pendingStart = token;
 		token.signal.addEventListener(
@@ -180,7 +247,7 @@ export class Player {
 		return !!this.#output;
 	}
 	get sharedPlaying() {
-		return !!this.#decoded && this.phase === "playing";
+		return (!!this.#decoded || !!this.#getNative()) && this.phase === "playing";
 	}
 	beginRestore(person: string, signal: AbortSignal) {
 		if (this.library || signal.aborted) return;
@@ -192,6 +259,7 @@ export class Player {
 		this.#restoring = undefined;
 		this.#preparingFor = undefined;
 		this.#opted = false;
+		this.#closeFrame();
 		this.#permission++;
 		this.#revokeOutput();
 	}
@@ -203,7 +271,11 @@ export class Player {
 		}
 		if (this.#opted !== enabled) this.#permission++;
 		this.#opted = enabled;
-		if (!enabled) this.#revokeOutput();
+		if (enabled) this.#frame ??= NativeFrame.create();
+		else {
+			this.#revokeOutput();
+			this.#closeFrame();
+		}
 	}
 	readonly receiver: AudioClient = {
 		prepare: () => {
@@ -229,7 +301,10 @@ export class Player {
 			)
 				return;
 			this.#cancelPending();
-			const prepared = new PreparedAudio();
+			const child = this.#frame?.createAudio();
+			const prepared = new PreparedAudio(child, () => {
+				if (child && this.#spare === prepared) this.#bindNative();
+			});
 			this.#pendingAudio = prepared;
 			return () => {
 				if (this.#pendingAudio === prepared) this.#cancelPending();
@@ -253,11 +328,13 @@ export class Player {
 			this.#spare?.dispose();
 			this.#spare = prepared;
 			this.#output = output;
+			this.#bindNative();
 			this.#notify();
 		},
 		closed: (output) => {
 			if (this.#output !== output) return;
 			this.#output = undefined;
+			this.#native?.route.dispose();
 			if (this.#pendingStart) this.#blocked("Voice output ended.");
 			this.#spare?.dispose();
 			this.#spare = undefined;
@@ -538,6 +615,7 @@ export class Player {
 		if (this.#pendingSwitch && !this.#hidden()) this.#invalidateSwitch();
 
 		this.#progressCheckpoint();
+		this.#bindNative();
 
 		this.#expire();
 		if (this.phase === "loading" && !this.#canPlayPrepared())
@@ -558,7 +636,9 @@ export class Player {
 		this.#set("paused", `${reason} Tap Play when ready.`);
 	}
 	#outputUnavailable() {
-		return !!this.#hold || this.speech.suspended;
+		return this.#getNative()
+			? this.#output === undefined || this.#output.epoch < 0 || systemPaused(false)
+			: !!this.#hold || this.speech.suspended;
 	}
 	#waitForOutput(audio: HTMLAudioElement, state: string | undefined) {
 		if (!this.#hold) {
@@ -614,6 +694,7 @@ export class Player {
 		);
 	}
 	#routeChanged() {
+		if (this.#getNative()) return;
 		const audio = this.#audio;
 		if (!audio || !this.#url || this.#manualStop || this.phase !== "playing") return;
 		if (audio.ended) {
@@ -715,6 +796,7 @@ export class Player {
 	}
 	queueMessage = "";
 	#journal?: QueueJournal;
+	#restored?: Track;
 	#resumeAt = 0;
 	#lastCheckpoint = 0;
 	#progressListeners = new Set<() => void>();
@@ -779,7 +861,7 @@ export class Player {
 			token !== this.#intent ||
 			!Number.isFinite(seconds) ||
 			!this.seekable ||
-			this.#hidden() ||
+			(this.#hidden() && !this.#getNative()) ||
 			systemPaused(false)
 		)
 			return false;
@@ -861,6 +943,19 @@ export class Player {
 			seconds = this.position + (action === "forward" ? seconds : -seconds);
 			action = "seek";
 		}
+		if (this.#getNative()) {
+			if (!owner?.() || this.#outputUnavailable()) return;
+			if (action === "play") {
+				if (this.phase === "paused") void this.#start();
+				return;
+			}
+			if (action === "seek") {
+				if (seconds !== undefined) this.seek(seconds, this.seekToken);
+				return;
+			}
+			if (this.phase === "playing") this.#nextNative(this.queue.current + (action === "next" ? 1 : -1));
+			return;
+		}
 		if (this.#hidden()) {
 			if (action === "play") this.#switch(this.queue.current, this.#resumeAt, "resume", owner);
 			else if (action === "seek") {
@@ -916,6 +1011,7 @@ export class Player {
 				const saved = store.initial ? restoreQueue(store.initial, source.tracks) : undefined;
 				if (saved) {
 					this.queue.restore(saved.entries, saved.cue);
+					this.#restored = this.track;
 					this.#resumeAt = saved.seconds;
 				}
 				const journal: QueueJournal = new QueueJournal(store, this.queue, this.#resumeAt, (message) => {
@@ -1013,6 +1109,7 @@ export class Player {
 		if (next) this.#ahead = new NextFile(next);
 	}
 	#stop(keepElement = false, ended = false) {
+		this.#restored = undefined;
 		this.#browserOnly = undefined;
 		this.#pendingStart = undefined;
 		this.#occurrence = undefined;
@@ -1047,7 +1144,7 @@ export class Player {
 			audio.removeAttribute("src");
 			audio.load();
 		}
-		if (this.#url) URL.revokeObjectURL(this.#url);
+		if (this.#url?.startsWith("blob:")) URL.revokeObjectURL(this.#url);
 		this.#url = undefined;
 	}
 	#warm = false;
@@ -1056,7 +1153,7 @@ export class Player {
 		return typeof document !== "undefined" && document.visibilityState === "hidden";
 	}
 	#retain() {
-		return this.#warm && (!this.speech.state || this.speech.enabled);
+		return this.#warm && (!!this.#getNative() || !this.speech.state || this.speech.enabled);
 	}
 	#blocked(reason: string) {
 		this.pause();
@@ -1078,6 +1175,7 @@ export class Player {
 		this.sharedUnsaved = false;
 		this.#stop();
 		this.#revokeOutput();
+		this.#closeFrame();
 		this.speech.dispose();
 		const previous = this.library;
 		this.library = undefined;
@@ -1113,6 +1211,12 @@ export class Player {
 	revokeAccess = () => {
 		if (this.#pendingSwitch?.agent && !this.#agentStream) this.#cancelSwitch();
 		if (this.#remotePause?.agent) this.#remotePause = undefined;
+		if (this.#getNative() && this.#agentStream) {
+			this.#resumeAt = this.position;
+			this.#stop();
+			this.#gate = "tap";
+			this.#set("paused");
+		}
 		if (this.#agentStream || (this.phase === "loading" && this.#agentStart === this.#intent)) this.pause();
 		this.#agentStart = undefined;
 	};
@@ -1124,6 +1228,12 @@ export class Player {
 		if (!tracks?.length) return { error: "unavailable" };
 		const { cmd } = command;
 		const hidden = authorized && !!this.#output && this.#hidden();
+		if (hidden && (cmd === "next" || cmd === "previous") && this.phase === "playing" && this.#getNative()) {
+			const index = this.queue.current + (cmd === "next" ? 1 : -1);
+			if (!this.queue.entries[index]?.flac || this.#outputUnavailable()) return { error: "unavailable" };
+			void this.select(index, false, 0, true);
+			return { accepted: true };
+		}
 		if (hidden && (cmd === "next" || cmd === "previous") && this.phase === "playing")
 			return this.#switch(this.queue.current + (cmd === "next" ? 1 : -1), 0, "voice")
 				? { accepted: true }
@@ -1175,7 +1285,7 @@ export class Player {
 			}
 			case "resume": {
 				if (!this.track || (this.phase !== "talking" && this.phase !== "paused")) return { error: "unavailable" };
-				void this.#start();
+				void this.#start(false, hidden && this.track === this.#restored);
 				break;
 			}
 			case "play": {
@@ -1221,6 +1331,47 @@ export class Player {
 		const response = this.execute({ cmd: "replace", ids: [track.id] });
 		if (!("error" in response)) void this.select(0, false, 0, explicit);
 	}
+	#nextNative(index: number) {
+		const native = this.#getNative(),
+			file = this.queue.entries[index]?.flac;
+		if (
+			!native ||
+			!file ||
+			this.#manualStop ||
+			this.#gate ||
+			this.#outputUnavailable() ||
+			!this.#frame ||
+			!this.#warm
+		)
+			return false;
+		const agent = this.#agentStream;
+		if (!this.queue.cue(index)) return false;
+		this.#stop(true);
+		this.#resumeAt = 0;
+		const request = new AbortController();
+		this.#request = request;
+		this.#agentStream = agent;
+		try {
+			this.#openNative(file, request, native.audio);
+		} catch (error) {
+			this.#fail(error);
+		}
+		return true;
+	}
+	#openNative(file: NonNullable<Track["flac"]>, request: AbortController, audio: HTMLAudioElement) {
+		if (!this.#frame || this.#native?.audio !== audio || this.#native.route.signal.aborted)
+			throw Error("Output closed");
+		this.#fetching = false;
+		this.#audio = audio;
+		this.#url = this.#frame.open(file, request.signal, audio, () => {
+			if (this.#request !== request) return;
+			this.#resumeAt = this.#lastProgress;
+			this.#stop();
+			this.#set("error", "Could not seek to a playable FLAC frame.");
+		});
+		this.#listen(audio, request);
+		void this.#start();
+	}
 	#advance() {
 		const next = this.queue.current + 1;
 		if (!this.#hidden()) {
@@ -1259,6 +1410,10 @@ export class Player {
 			(this.#gate.output !== this.#output || this.#gate.epoch !== this.#output?.epoch)
 		)
 			explicit = false;
+		if (!track.flac && this.#native) {
+			this.#stop();
+			this.#native.route.dispose();
+		}
 		const outputAtStart =
 			this.#browserOnly !== track && this.#gate !== "tap" && (!this.#hidden() || explicit)
 				? this.#output
@@ -1282,6 +1437,22 @@ export class Player {
 		this.#set("loading");
 		this.#watch(45000);
 		try {
+			if (track.flac && candidate?.native && !this.#gate) {
+				const native = this.#native,
+					allow = candidate.usePrepared;
+				if (
+					!native ||
+					native.route.signal.aborted ||
+					changed() ||
+					(token && !allow?.call(candidate, request.signal, token))
+				) {
+					if (!request.signal.aborted) this.#blocked("Native music output not prepared.");
+					return;
+				}
+				this.#agentStream = explicit;
+				this.#openNative(track.flac, request, native.audio);
+				return;
+			}
 			let loaded = cached ?? next?.ready;
 			if (track.flac && candidate?.stream && !this.#gate && track.flac.size <= 256 * 1024) {
 				loaded ??= await track.load(request.signal);
@@ -1424,6 +1595,9 @@ export class Player {
 		);
 		const audio = this.#audio ?? new Audio();
 		this.#audio = audio;
+		this.#listen(audio, request);
+	}
+	#listen(audio: HTMLAudioElement, request: AbortController) {
 		audio.ontimeupdate = () => {
 			if (!request.signal.aborted && this.phase === "playing" && Date.now() - this.#lastCheckpoint >= 5000) {
 				this.#lastCheckpoint = Date.now();
@@ -1444,6 +1618,7 @@ export class Player {
 				this.#blocked("Track ended during interruption.");
 				return;
 			}
+			if (this.#nextNative(this.queue.current + 1)) return;
 			if (this.queue.entries[this.queue.current + 1]) this.#advance();
 			else {
 				this.#occurrence = undefined;
@@ -1464,6 +1639,10 @@ export class Player {
 					return;
 				}
 				if (!this.#manualStop && audio.ended === false) {
+					if (this.#getNative()) {
+						this.pause();
+						return;
+					}
 					this.#interrupted();
 					return;
 				}
@@ -1496,7 +1675,7 @@ export class Player {
 				}
 			this.#notify();
 		};
-		audio.src = this.#url;
+		audio.src = this.#url!;
 	}
 	#fail(error?: unknown) {
 		this.#stop();
@@ -1559,14 +1738,16 @@ export class Player {
 		this.#watch(8000);
 		try {
 			try {
-				this.speech.attach(audio);
+				if (!this.#getNative()) this.speech.attach(audio);
 			} catch {
 				this.speech.dispose();
 				this.#stop();
 				this.#set("error", "Speech ducking unavailable. Retry without it.");
 				return;
 			}
-			if (tapped && this.speech.state === "suspended") {
+			if (this.#getNative()) {
+				await audio.play();
+			} else if (tapped && this.speech.state === "suspended") {
 				await Promise.all([this.speech.unlock(), audio.play()]);
 			} else {
 				if (this.speech.suspended) {
@@ -1589,12 +1770,13 @@ export class Player {
 					this.#blocked("Voice output changed during browser playback.");
 				else if (this.#hold) this.#routeChanged();
 				else if (audio.paused) this.#interrupted();
-				else if (this.speech.suspended)
+				else if (!this.#getNative() && this.speech.suspended)
 					this.#blocked(
 						this.speech.state === "interrupted" ? "Music output interrupted." : "Music output suspended.",
 					);
 				else {
 					this.#pendingStart = undefined;
+					if (this.#getNative() && this.#agentStart === this.#intent) this.#agentStream = true;
 					this.#warm = true;
 					this.#set("playing");
 				}
@@ -1637,7 +1819,7 @@ export class Player {
 		this.#cancelNext();
 		this.queue.invalidate();
 		this.#manualStop = true;
-		this.#agentStream = false;
+		if (!this.#getNative()) this.#agentStream = false;
 		++this.#intent;
 		if (this.#pendingStart || ended) {
 			this.#stop();
