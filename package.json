@@ -3,7 +3,7 @@
 	"repository": "github:anulman/pi-roam-music",
 	"private": true,
 	"type": "module",
-	"version": "0.13.1",
+	"version": "0.14.0",
 	"description": "Listen to your own audio library in this tab. Connect in Settings and control playback from the composer.",
 	"license": "MIT",
 	"keywords": [
@@ -26,7 +26,7 @@
 		"test:page": "node --import @earendil-works/pi-roam/v1/testing/register --test --test-force-exit test/page.mjs",
 		"format": "biome check --write .",
 		"test:duck": "node --import @earendil-works/pi-roam/v1/testing/register --test --test-force-exit test/duck.mjs",
-		"test:tear": "tear test test/tear/lock-clock.tear.ts --seed 721 --runs 200 && tear test test/tear/stream.tear.ts --seed 763 --runs 250 && tear test test/tear/hidden.tear.ts --seed 5004 --runs 300 && tear test test/tear/pins.tear.ts --seed 1303 --runs 250 && tear test test/tear/port.tear.ts --seed 732 --runs 300 && tear test test/tear/cue.tear.ts --seed 2009 --runs 400 && tear test test/tear/seek.tear.ts --seed 80 --runs 150 && tear test test/tear/media-session.tear.ts --seed 73 --runs 150 && tear test test/tear/return.tear.ts --seed 63 --runs 100 && tear test test/tear/prepare.tear.ts --runs 100 --seed 65 && tear test test/tear/shared.tear.ts --seed 92 --runs 100 && tear test test/tear/native.tear.ts --runs 150 --seed 70 && tear test test/tear/persistence.tear.ts --seed 91 --runs 100 && tear test test/tear/hold.tear.ts --runs 100 --seed 25 && tear test test/tear/activation.tear.ts --runs 100 --seed 14 && tear test test/tear/advance.tear.ts --runs 100 --seed 5 && tear test test/tear/duck.tear.ts --runs 100 --seed 7 && tear test test/tear/pause.tear.ts --runs 100 --seed 2 && tear test test/tear/use.tear.ts --runs 100 --seed 2 && tear test test/tear/queue.tear.ts --runs 100 --seed 2 && tear test test/tear/renew.tear.ts --runs 5 --seed 2"
+		"test:tear": "tear test test/tear/remote.tear.ts --runs 400 --seed 721 && tear test test/tear/lock-clock.tear.ts --seed 721 --runs 200 && tear test test/tear/stream.tear.ts --seed 763 --runs 250 && tear test test/tear/hidden.tear.ts --seed 5004 --runs 300 && tear test test/tear/pins.tear.ts --seed 1303 --runs 250 && tear test test/tear/port.tear.ts --seed 732 --runs 300 && tear test test/tear/cue.tear.ts --seed 2009 --runs 400 && tear test test/tear/seek.tear.ts --seed 80 --runs 150 && tear test test/tear/media-session.tear.ts --seed 73 --runs 150 && tear test test/tear/return.tear.ts --seed 63 --runs 100 && tear test test/tear/prepare.tear.ts --runs 100 --seed 65 && tear test test/tear/shared.tear.ts --seed 92 --runs 100 && tear test test/tear/native.tear.ts --runs 150 --seed 70 && tear test test/tear/persistence.tear.ts --seed 91 --runs 100 && tear test test/tear/hold.tear.ts --runs 100 --seed 25 && tear test test/tear/activation.tear.ts --runs 100 --seed 14 && tear test test/tear/advance.tear.ts --runs 100 --seed 5 && tear test test/tear/duck.tear.ts --runs 100 --seed 7 && tear test test/tear/pause.tear.ts --runs 100 --seed 2 && tear test test/tear/use.tear.ts --runs 100 --seed 2 && tear test test/tear/queue.tear.ts --runs 100 --seed 2 && tear test test/tear/renew.tear.ts --runs 5 --seed 2"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-roam": "^1.12.0"

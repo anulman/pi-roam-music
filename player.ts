@@ -42,6 +42,24 @@ function systemPaused(checkMedia = true) {
 		return true;
 	}
 }
+type SwitchKind = "media" | "voice" | "resume" | "end";
+async function streamSource(track: Track, signal: AbortSignal, loaded?: Blob) {
+	const file = track.flac;
+	if (!file) throw Error("Not a FLAC source");
+	if (file.size > 256 * 1024) return openFlac(file, signal);
+	const local = loaded ?? (await track.load(signal));
+	signal.throwIfAborted();
+	if (local.size !== file.size) throw Error("FLAC size changed");
+	return openFlac(
+		{
+			size: local.size,
+			async read(offset, n) {
+				return new Uint8Array(await local.slice(offset, offset + n).arrayBuffer());
+			},
+		},
+		signal,
+	);
+}
 type Phase = "idle" | "loading" | "playing" | "paused" | "talking" | "error";
 class NextFile {
 	readonly track: Track;
@@ -264,6 +282,8 @@ export class Player {
 		return this.#sharedHold !== undefined || !!this.#hold;
 	}
 	#dropDecoded() {
+		this.#cancelSwitch();
+		this.#remotePause = undefined;
 		this.#sharedHold = undefined;
 		clearInterval(this.#progress);
 		this.#decoding = undefined;
@@ -299,22 +319,157 @@ export class Player {
 		const quiet = this.speech.enabled && this.speech.quiet;
 		if (!track.gain?.(quiet ? 0.2 : 1)) track.quiet(quiet);
 	}
-	#playShared(track: SharedTrack, token?: CommandStart) {
+	#pendingSwitch?: { request: AbortController; kind: SwitchKind; agent: boolean; owner?: () => boolean };
+	#remotePause?: { key: object; revision: number; agent: boolean };
+	#invalidateSwitch() {
+		if (this.#pendingSwitch?.kind === "end") this.pause();
+		else this.#cancelSwitch();
+	}
+	releaseRemote() {
+		if (this.#pendingSwitch?.owner) this.#cancelSwitch();
+		this.#remotePause = undefined;
+	}
+	#cancelSwitch() {
+		const pending = this.#pendingSwitch;
+		this.#pendingSwitch = undefined;
+		pending?.request.abort();
+		return pending?.kind === "end";
+	}
+	#switch(index: number, at: number, kind: SwitchKind, owner?: () => boolean) {
+		const active = this.#decoded,
+			output = this.#output,
+			old = this.#request,
+			target = this.queue.entries[index];
+		const resume = kind === "resume",
+			ended = kind === "end";
+		if (
+			!active ||
+			!old ||
+			!target?.flac ||
+			!output?.stream ||
+			!output.requestSwitch ||
+			!this.#opted ||
+			!this.#hidden() ||
+			this.#gate ||
+			this.waitingForOutput ||
+			systemPaused(false) ||
+			this.#pendingSwitch?.kind === "end"
+		)
+			return false;
+		const revision = this.queue.revision;
+		if (resume) {
+			if (
+				this.phase !== "paused" ||
+				!this.#remotePause ||
+				this.#remotePause.key !== this.mediaKey ||
+				this.#remotePause.revision !== revision ||
+				this.#pendingSwitch
+			)
+				return false;
+		} else if (this.phase !== "playing" || this.#manualStop || (ended && this.#pendingSwitch)) return false;
+		this.#cancelSwitch();
+		const request = new AbortController();
+		const { signal } = request;
+		const intent = this.#intent,
+			epoch = output.epoch;
+		const agent = kind === "voice" || (resume ? !!this.#remotePause?.agent : this.#agentStream);
+		let token: CommandStart | undefined;
+		try {
+			token = output.requestSwitch(active, signal, resume ? "resume" : ended);
+		} catch {
+			request.abort();
+			return false;
+		}
+		if (!token || token.signal.aborted) {
+			request.abort();
+			return false;
+		}
+		const pending = { request, kind, agent, owner };
+		this.#pendingSwitch = pending;
+		const current = () =>
+			this.#pendingSwitch === pending &&
+			!signal.aborted &&
+			!old.signal.aborted &&
+			this.#decoded === active &&
+			this.#output === output &&
+			this.#intent === intent &&
+			this.queue.revision === revision &&
+			this.queue.entries[index] === target &&
+			this.#hidden() &&
+			epoch === output.epoch &&
+			!this.waitingForOutput &&
+			!systemPaused(false) &&
+			(!owner || owner());
+		const failed = () => {
+			if (this.#pendingSwitch !== pending) return;
+			this.#cancelSwitch();
+			if (ended) {
+				this.#stop(this.#retain());
+				if (this.queue.revision === revision) this.queue.cue(index);
+				this.#resumeAt = 0;
+				this.#gate = "tap";
+				this.#set("paused", "Track finished. Tap Play for the next track.");
+			}
+		};
+		token.signal.addEventListener("abort", failed, { once: true, signal });
+		if (ended) {
+			clearInterval(this.#progress);
+			this.#set("loading");
+		}
+		const run = async () => {
+			let candidate: SharedTrack | undefined;
+			try {
+				const source = await streamSource(target, signal);
+				if (!current() || at >= source.frames / source.sampleRate) return;
+				candidate = await output.stream!(source, signal, token, at);
+				if (!current()) return;
+				this.#playShared(candidate, token, {
+					at,
+					commit: () => {
+						token.signal.removeEventListener("abort", failed);
+						this.#pendingSwitch = undefined;
+						this.#remotePause = undefined;
+						this.#request = request;
+						this.#decoded = candidate;
+						this.#streaming = true;
+						this.#agentStream = agent;
+						this.#original = undefined;
+						clearInterval(this.#progress);
+						this.#cancelNext();
+						if (index !== this.queue.current) this.queue.cue(index);
+						old.abort();
+					},
+				});
+			} finally {
+				if (candidate && candidate !== this.#decoded) candidate.dispose();
+				failed();
+			}
+		};
+		void run().catch(failed);
+		return true;
+	}
+	#playShared(track: SharedTrack, token?: CommandStart, swap?: { at: number; commit: () => void }) {
 		if (this.#hidden() !== !!token) {
+			if (swap) return;
 			this.#manualRoute("Return to the foreground.");
 			return;
 		}
-		const intent = ++this.#intent;
-		this.#manualStop = false;
+		const intent = this.#intent + 1;
+		if (!swap) {
+			this.#intent = intent;
+			this.#manualStop = false;
+			this.#remotePause = undefined;
+		}
 		const current = () => this.#decoded === track && intent === this.#intent && !this.#manualStop;
 		this.#applyGain(track);
-		const offset = this.#resumeAt < track.duration ? this.#resumeAt : 0;
+		const offset = swap?.at ?? (this.#resumeAt < track.duration ? this.#resumeAt : 0);
 		const end = () => {
 			if (!current()) return;
 			if (this.#sharedHold !== undefined) {
 				this.#manualRoute("Voice track ended during interruption.");
 				return;
 			}
+			if (this.#pendingSwitch?.kind === "end" || this.#switch(this.queue.current + 1, 0, "end")) return;
 			this.#resumeAt = 0;
 			this.#started = false;
 			this.#dropDecoded();
@@ -338,6 +493,7 @@ export class Player {
 		};
 		const hold = (waiting: boolean) => {
 			if (!current() || waiting === (this.#sharedHold !== undefined)) return;
+			if (waiting) this.#cancelSwitch();
 			this.#sharedHold = waiting ? track.position() : undefined;
 			this.#set("playing", waiting ? "Voice output paused. Waiting for system audio." : "");
 		};
@@ -349,6 +505,11 @@ export class Player {
 		} catch {
 			interrupt();
 			return;
+		}
+		if (swap) {
+			this.#intent = intent;
+			this.#manualStop = false;
+			swap.commit();
 		}
 		if (!current()) return;
 		this.#resumeAt = 0;
@@ -373,6 +534,8 @@ export class Player {
 		this.#grace = undefined;
 	}
 	lifecycle = () => {
+		if (this.#pendingSwitch && !this.#hidden()) this.#invalidateSwitch();
+
 		this.#progressCheckpoint();
 
 		this.#expire();
@@ -619,6 +782,7 @@ export class Player {
 			systemPaused(false)
 		)
 			return false;
+		this.#cancelSwitch();
 		const target = Math.max(0, Math.min(seconds, this.duration - 0.01));
 		const decoded = this.#decoded;
 		if (decoded) {
@@ -656,17 +820,58 @@ export class Player {
 	get mediaKey() {
 		return this.#started ? this.#request : undefined;
 	}
-	remote(key: object, action: "play" | "pause" | "seek" | "next" | "previous", seconds?: number) {
-		if (key !== this.mediaKey || !this.track) return;
-		if (action === "pause") {
-			if (this.phase === "playing" || this.phase === "loading") {
-				this.pause();
+	remote(
+		key: object,
+		action: "play" | "pause" | "stop" | "next" | "previous" | "forward" | "backward" | "seek",
+		seconds?: number,
+		owner?: () => boolean,
+	) {
+		if (!key || key !== this.mediaKey || !this.track) return;
+		if (action === "pause" || action === "stop") {
+			const allow =
+				action === "pause" &&
+				!!this.track.flac &&
+				!!this.#output?.requestSwitch &&
+				this.phase === "playing" &&
+				!this.waitingForOutput &&
+				!!this.#decoded &&
+				!systemPaused(false);
+			const agent = this.#agentStream;
+			if (this.phase === "playing" || this.phase === "loading" || this.#pendingSwitch || action === "stop") {
+				this.pause(false, allow);
+				if (allow && key === this.mediaKey) this.#remotePause = { key, revision: this.queue.revision, agent };
 				if (this.#hidden()) this.#set("paused", "Paused by system media controls.");
 			}
 			return;
 		}
-		if (this.#hidden() || this.#gate || this.waitingForOutput || this.phase === "loading" || this.phase === "error")
+		if (
+			this.#gate ||
+			this.waitingForOutput ||
+			this.phase === "loading" ||
+			this.phase === "error" ||
+			systemPaused(false)
+		)
 			return;
+		if (action === "forward" || action === "backward") {
+			if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return;
+			seconds = this.position + (action === "forward" ? seconds : -seconds);
+			action = "seek";
+		}
+		if (this.#hidden()) {
+			if (action === "play") this.#switch(this.queue.current, this.#resumeAt, "resume", owner);
+			else if (action === "seek") {
+				if (!this.#decoded || !this.seekable || seconds === undefined || !Number.isFinite(seconds)) return;
+				const at = Math.max(0, Math.min(seconds, this.duration - 0.01));
+				if (this.phase === "playing") this.#switch(this.queue.current, at, "media", owner);
+				else if (this.phase === "paused" && this.#remotePause?.key === key) {
+					this.#cancelSwitch();
+					this.#resumeAt = at;
+					this.checkpoint();
+					this.#notify();
+				}
+			} else this.#switch(this.queue.current + (action === "next" ? 1 : -1), 0, "media", owner);
+			return;
+		}
 		if (action === "seek") {
 			if (seconds !== undefined) this.seek(seconds, this.seekToken);
 			return;
@@ -739,6 +944,8 @@ export class Player {
 			const previous = this.track;
 			const empty = !source.tracks.length;
 			source.tracks = tracks;
+			this.#invalidateSwitch();
+			this.#remotePause = undefined;
 			this.queue.reconcile(tracks);
 			if (previous && !this.track) {
 				this.#resumeAt = 0;
@@ -900,6 +1107,8 @@ export class Player {
 		return JSON.stringify(result);
 	};
 	revokeAccess = () => {
+		if (this.#pendingSwitch?.agent && !this.#agentStream) this.#cancelSwitch();
+		if (this.#remotePause?.agent) this.#remotePause = undefined;
 		if (this.#agentStream || (this.phase === "loading" && this.#agentStart === this.#intent)) this.pause();
 		this.#agentStart = undefined;
 	};
@@ -911,6 +1120,10 @@ export class Player {
 		if (!tracks?.length) return { error: "unavailable" };
 		const { cmd } = command;
 		const hidden = authorized && !!this.#output && this.#hidden();
+		if (hidden && (cmd === "next" || cmd === "previous") && this.phase === "playing")
+			return this.#switch(this.queue.current + (cmd === "next" ? 1 : -1), 0, "voice")
+				? { accepted: true }
+				: { error: "unavailable" };
 		if (hidden && this.#manualStop && (cmd === "play" || cmd === "resume" || cmd === "start"))
 			return { error: "unavailable" };
 		if (
@@ -933,6 +1146,8 @@ export class Player {
 				const error = this.queue.edit(command, tracks);
 				if (error) return { error };
 				if (this.#pendingStart && this.track) this.pause();
+				else this.#invalidateSwitch();
+				this.#remotePause = undefined;
 				if (this.queue.current < 0) {
 					this.#resumeAt = 0;
 					this.#stop(cmd !== "clear" && this.#retain());
@@ -1079,20 +1294,17 @@ export class Player {
 					this.#decoding = candidate;
 					this.#streaming = true;
 					if (changed()) return this.#manualRoute("Voice output changed during stream setup.");
-					const local = loaded;
-					const file = local
-						? {
-								size: local.size,
-								async read(offset: number, n: number) {
-									return new Uint8Array(await local.slice(offset, offset + n).arrayBuffer());
-								},
-							}
-						: track.flac;
-					const source = await openFlac(file, request.signal);
+					const source = await streamSource(track, request.signal, loaded);
 					if (request.signal.aborted || this.#expire()) return;
 					if (changed()) return this.#manualRoute("Voice output changed during stream setup.");
 					const at = this.#resumeAt < source.frames / source.sampleRate ? this.#resumeAt : 0;
-					const handle = await candidate.stream(source, request.signal, token, at);
+					const handle = await candidate.stream(
+						source,
+						request.signal,
+						token,
+						at,
+						!token && this.#spare?.claimPause(),
+					);
 					if (request.signal.aborted || this.#expire() || this.#decoding !== candidate) {
 						handle.dispose();
 						return;
@@ -1131,7 +1343,14 @@ export class Player {
 			if (output && !this.#gate) {
 				this.#decoding = output;
 				this.#original = blob;
-				const result = await decodeShared(output, blob, request.signal, epoch!, token).catch(() => ({
+				const result = await decodeShared(
+					output,
+					blob,
+					request.signal,
+					epoch!,
+					token,
+					() => this.#spare?.claimPause() === true,
+				).catch(() => ({
 					browser: false,
 					reason: "Could not read audio for Voice output.",
 				}));
@@ -1165,6 +1384,7 @@ export class Player {
 				this.#fetching = false;
 				this.#decoded = result;
 				this.#pendingStart = undefined;
+				this.#agentStream = this.#agentStart === this.#intent;
 				this.#playShared(result, token);
 				return;
 			}
@@ -1397,7 +1617,9 @@ export class Player {
 			} else this.#fail();
 		}
 	}
-	pause(talk = false) {
+	pause(talk = false, remote = false) {
+		this.#remotePause = undefined;
+		const ended = this.#cancelSwitch();
 		if (!this.track) return;
 		if (
 			this.#hold &&
@@ -1413,12 +1635,12 @@ export class Player {
 		this.#manualStop = true;
 		this.#agentStream = false;
 		++this.#intent;
-		if (this.#pendingStart) {
+		if (this.#pendingStart || ended) {
 			this.#stop();
 			this.#gate = "tap";
 		} else if (this.#decoded) {
 			clearInterval(this.#progress);
-			this.#decoded.pause();
+			this.#decoded.pause(remote);
 			if (this.phase !== "paused" && this.phase !== "talking")
 				this.#resumeAt = this.#sharedHold ?? this.#decoded.position();
 			this.#sharedHold = undefined;

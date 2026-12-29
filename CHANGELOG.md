@@ -1,5 +1,9 @@
 # Changes
 
+## [0.14.0]
+
+On a running shared output, continue to the next supported FLAC after a track finishes in the background. Support delivered lock-screen navigation, scrubbing, and Play after a lock-screen Pause. Voice Next and Previous can switch to a queued FLAC without stopping the current track before the replacement is ready. System controls vary by browser and audio route.
+
 ## [0.13.1]
 
 Keep the system playback clock in sync even when the queue is not saved. Use a safe filename if Music cannot publish the title. Mute the paused preparation element until Music needs it for browser playback. The operating system still decides whether to show a lock-screen card.

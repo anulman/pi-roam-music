@@ -137,7 +137,7 @@ export function MediaBridge({ person, player }: { person: string; player: Player
 						}
 					: undefined;
 			session.update(data, (action, seconds) => {
-				if (key) player.remote(key, action, seconds);
+				if (key) player.remote(key, action, seconds, () => session.owns(key));
 			});
 		};
 		const off = player.subscribe(sync);
@@ -147,6 +147,7 @@ export function MediaBridge({ person, player }: { person: string; player: Player
 		sync();
 		return () => {
 			offPosition();
+			player.releaseRemote();
 			off();
 			session.dispose();
 		};

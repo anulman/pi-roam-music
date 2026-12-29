@@ -96,7 +96,7 @@ test("remote actions use the latest controller, validate seeks and reject stale 
 	fire("play");
 	assert.deepEqual(events, [
 		["pause"],
-		["pause"],
+		["stop"],
 		["next"],
 		["previous"],
 		["seek", 0],
@@ -235,4 +235,18 @@ test("park only the paused spare and restore only Music-owned muting at handoff"
 		assert.equal(preparation.take(), undefined);
 		assert.deepEqual(writes, initial ? [] : [true, false]);
 	}
+});
+
+test("directional seeks use valid relative seconds and release when unavailable", (t) => {
+	const { music, snapshot, action, handlers, events } = fixture(t);
+	music.update(snapshot, action);
+	for (const seekOffset of [0, -1, Number.NaN, 2])
+		handlers.get("seekforward")?.({ action: "seekforward", seekOffset });
+	handlers.get("seekbackward")?.({ action: "seekbackward" });
+	assert.deepEqual(events, [
+		["forward", 2],
+		["backward", 10],
+	]);
+	music.update({ ...snapshot, seekable: false }, action);
+	for (const name of ["seekforward", "seekbackward", "seekto"] as const) assert.ok(!handlers.has(name));
 });

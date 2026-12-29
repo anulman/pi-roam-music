@@ -13,8 +13,8 @@ pi-roam plugin install https://github.com/anulman/pi-roam-music
 For optional shared playback, install all three repositories by explicit HTTPS commit, not a branch, tag or folder. Use the following [Audio](https://github.com/anulman/pi-roam-audio) and [Voice](https://github.com/anulman/pi-roam-voice) commits with this Music release:
 
 ```text
-https://github.com/anulman/pi-roam-audio@4a4396d5b21abb8ae05498d587517755f8c70ad4
-https://github.com/anulman/pi-roam-voice@953b223aef8aab92b7016718e73fba49cf63a749
+https://github.com/anulman/pi-roam-audio@9e17427e563d3b9af819cca4711cd397c12f71c8
+https://github.com/anulman/pi-roam-voice@3d3ca377864cd3a12cd7fda167375970bedb5953
 ```
 
 For Music use `https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA` with the exact commit you reviewed. Unpinned Music supports standalone playback. Installing a plugin grants it access to your Pi. Wait until calls are idle because plugin changes can disconnect open pages.
@@ -28,11 +28,11 @@ For Music use `https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA` with th
 
 In Settings and Now Playing, drag the scrubber or focus it and use the arrow keys. A paused seek changes where playback resumes. Seeking is unavailable during a load or audio interruption. A restored queue does not load audio to find a duration.
 
-**Lock screen controls** is on by default where supported. Turn it off in Music for privacy. Your choice applies to this browser and Pi login. When enabled, track title (or filename), artist and album may appear on the lock screen and connected displays. Music sends no artwork or metadata requests. It yields to other Media Session metadata; browsers do not expose existing action handlers for inspection. Position and transport support varies, especially with shared Web Audio on iPhone. A hidden tab can accept Pause but won’t force a new start, seek or navigation. Return to Pi if the system handles the command itself or requires a tap. Turning this off clears Music’s own session information, not system-generated browser controls.
+**Lock screen controls** is on by default where supported. Turn it off in Music for privacy. Your choice applies to this browser and Pi login. When enabled, track title (or filename), artist and album may appear on the lock screen and connected displays. Music sends no artwork or metadata requests. It yields to other Media Session metadata; browsers do not expose existing action handlers for inspection. Position and transport support varies, especially with shared Web Audio on iPhone. When the browser delivers the action, Pause retains the current position. On a running shared route, Play after a lock-screen Pause can resume the same FLAC track. You can also seek, including while paused, or skip to adjacent FLAC tracks while playing. Stop does not grant a resume. Return to Pi if the system handles the command itself or requires a tap. Turning this off clears Music’s own session information, not system-generated browser controls.
 
 Your browser must support the codec. A file can be up to 64 MiB. With prepared Voice output, Music streams larger FLAC files from Dropbox or local files. Other tracks load as whole files. Music can prefetch one non-streaming track but does not prefetch during streaming. Foreground advances can reuse the same browser element and gain route. A slow connection can still cause a gap. A blocked or deferred start keeps the cue: tap **Play**. If loading times out, tap **Retry**.
 
-**When Pi is in the background:** after Start Voice has prepared an output in this tab, a new authorized Play or queue Start request can use that same running output. The request expires after 10 seconds, including file loading. It cannot wake suspended audio, bypass Pause or retry a browser denial. If a song is already playing on the attached route, a hidden request to change tracks leaves it playing. Return to Pi to switch songs.
+**When Pi is in the background:** after Start Voice has prepared an output in this tab, a new authorized Play or queue Start request can use that same running output. The request expires after 10 seconds, including file loading. It cannot wake suspended audio, bypass Pause or retry a browser denial. While a shared track plays, an authorized Next or Previous request can switch to a supported FLAC in the queue. Music buffers the start before switching; a failed request leaves the current track playing. At the natural end of a shared track Music can continue with the next supported FLAC on that same running route. There is no wraparound. If the next track cannot start, it stays cued for a tap. Other background replacements still require returning to Pi.
 
 After a reload, restoring a library or chat permission never starts music. If a track is cued, bring that tab forward and tap **Play**. If Music deferred playback solely because the tab was hidden, you can also ask to play the cue again. Returning alone does nothing.
 

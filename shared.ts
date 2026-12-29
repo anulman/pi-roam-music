@@ -13,7 +13,7 @@ export interface SharedTrack {
 		hold?: (waiting: boolean) => void,
 		token?: object,
 	): boolean;
-	pause(): void;
+	pause(remote?: boolean): void;
 	gain?(value: number): boolean;
 	quiet(value: boolean): void;
 	dispose(): void;
@@ -25,14 +25,21 @@ export interface PCMSource {
 	read(firstFrame: number, frameCount: number, signal: AbortSignal): Promise<readonly Float32Array[]>;
 }
 export interface SharedOutput {
-	stream?(source: PCMSource, signal: AbortSignal, token?: object, offset?: number): Promise<SharedTrack>;
+	requestSwitch?(active: SharedTrack, signal: AbortSignal, ended?: boolean | "resume"): CommandStart | undefined;
+	stream?(
+		source: PCMSource,
+		signal: AbortSignal,
+		token?: object,
+		offset?: number,
+		primerPaused?: boolean,
+	): Promise<SharedTrack>;
 	readonly epoch: number;
 	readonly available: boolean;
 	readonly sampleRate: number;
 	revoke(): void;
 	requestStart?(signal: AbortSignal, primerPaused?: boolean): CommandStart | undefined;
 	usePrepared?(signal: AbortSignal, token: object): boolean;
-	decode(data: ArrayBuffer, signal: AbortSignal, token?: object): Promise<SharedTrack>;
+	decode(data: ArrayBuffer, signal: AbortSignal, token?: object, primerPaused?: boolean): Promise<SharedTrack>;
 }
 export const encodedLimit = 32 * 1024 * 1024;
 const pcmLimit = 64 * 1024 * 1024;
@@ -95,6 +102,7 @@ export async function decodeShared(
 	signal: AbortSignal,
 	epoch: number,
 	token?: object,
+	primerPaused?: () => boolean,
 ): Promise<Fallback | SharedTrack> {
 	if (blob.size > encodedLimit) return { browser: true, reason: "File exceeds the 32 MiB Voice limit." };
 	signal.throwIfAborted();
@@ -106,7 +114,7 @@ export async function decodeShared(
 		return { browser: true, reason: seconds ?? "Voice needs supported FLAC or PCM WAV." };
 	let track: SharedTrack;
 	try {
-		track = await output.decode(bytes, signal, token);
+		track = await output.decode(bytes, signal, token, !token && primerPaused?.());
 	} catch (error) {
 		if (error instanceof DOMException && error.name === "QuotaExceededError")
 			return { browser: false, reason: "Browser audio memory limit reached." };

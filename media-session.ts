@@ -9,7 +9,10 @@ type Snapshot = {
 	playing: boolean;
 	seekable: boolean;
 };
-type Action = (name: "play" | "pause" | "previous" | "next" | "seek", seconds?: number) => void;
+type Action = (
+	name: "play" | "pause" | "previous" | "next" | "seek" | "stop" | "forward" | "backward",
+	seconds?: number,
+) => void;
 type Claim = {
 	session: MediaSession;
 	metadata: MediaMetadata;
@@ -72,7 +75,7 @@ export class MusicSession {
 			}
 			this.#bind(claim, "play", "play");
 			this.#bind(claim, "pause", "pause");
-			this.#bind(claim, "stop", "pause");
+			this.#bind(claim, "stop", "stop");
 			this.#bind(claim, "previoustrack", "previous");
 			this.#bind(claim, "nexttrack", "next");
 		} else {
@@ -80,8 +83,14 @@ export class MusicSession {
 			claim.snapshot = snapshot;
 		}
 		const seekable = canSeek(snapshot);
-		if (seekable && !claim.handlers.has("seekto")) this.#bind(claim, "seekto", "seek");
-		if (!seekable && claim.handlers.has("seekto")) this.#unbind(claim, "seekto");
+		for (const [type, name] of [
+			["seekto", "seek"],
+			["seekforward", "forward"],
+			["seekbackward", "backward"],
+		] as const) {
+			if (seekable && !claim.handlers.has(type)) this.#bind(claim, type, name);
+			if (!seekable && claim.handlers.has(type)) this.#unbind(claim, type);
+		}
 		try {
 			if (seekable && snapshot.playing) {
 				const { duration, position } = snapshot;
@@ -106,6 +115,9 @@ export class MusicSession {
 				const time = details?.seekTime;
 				if (!canSeek(snapshot) || typeof time !== "number" || !Number.isFinite(time)) return;
 				action(name, Math.min(snapshot.duration, Math.max(0, time)));
+			} else if (name === "forward" || name === "backward") {
+				const amount = details?.seekOffset ?? 10;
+				if (canSeek(snapshot) && Number.isFinite(amount) && amount > 0) action(name, amount);
 			} else if (name !== "play" || !snapshot.playing) action(name);
 		};
 		try {
