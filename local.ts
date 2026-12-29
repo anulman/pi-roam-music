@@ -9,29 +9,23 @@ export function local(files: readonly File[]): Library {
 	return {
 		name: "Files",
 		tracks: files
-			.filter((f) => formats.test(f.name) && f.size && f.size <= limit)
+			.filter((f) => formats.test(f.name) && Number.isSafeInteger(f.size) && f.size > 0)
 			.map((file) => {
 				const labels = fileLabels(file.name, file.webkitRelativePath);
 				const track: Track = {
-					flac:
-						labels.type === "flac"
-							? {
-									size: file.size,
-									async read(start, count, signal) {
-										signal.throwIfAborted();
-										const data = await file.slice(start, start + count).arrayBuffer();
-										signal.throwIfAborted();
-										return new Uint8Array(data);
-									},
-								}
-							: undefined,
+					file: {
+						size: file.size,
+						async read(start, count, signal) {
+							signal.throwIfAborted();
+							const data = await file.slice(start, start + count).arrayBuffer();
+							signal.throwIfAborted();
+							return new Uint8Array(data);
+						},
+					},
 					...labels,
 					id: crypto.randomUUID(),
 					title: textLabel(labels.filename?.replace(formats, "")) || labels.filename || "Untitled",
 					detail: labels.directory,
-					async load() {
-						return file;
-					},
 				};
 				selectedFiles.set(track, file);
 				return withFolders(track, file.webkitRelativePath);

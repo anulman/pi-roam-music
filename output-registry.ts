@@ -1,21 +1,18 @@
 import { bool, type FacetHost, obj, type PiRoamPrincipal, plugin, Server } from "@earendil-works/pi-roam/v1";
+import type { DriverPort as Port } from "./driver-contract.ts";
 import { output } from "./output-pins.ts";
 import { music } from "./plugin.ts";
-import type { AudioClient } from "./shared.ts";
 
 const audio = plugin("anulman.audio");
 export const AudioSource = music.remote("audio-source", {
-	version: 1,
+	version: 2,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
-	state: { allowed: bool() },
+	state: { allowed: bool(), absent: bool() },
 	methods: {},
 });
 
-type Port = {
-	client(key: object, receiver: AudioClient, permission: AbortSignal): AbortSignal | undefined;
-};
 export const AudioClients = audio.registry<object, unknown>("clients", { version: 2 });
 export const Inbox = audio.registry<Port | undefined, object | undefined>(
 	"client-inbox-git-pi-roam-music-ore2i5pzsdzxv",

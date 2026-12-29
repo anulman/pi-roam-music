@@ -9,6 +9,7 @@ import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { approvedAudio } from "../audio-source.ts";
 import { declare } from "../debug-server.ts";
 import { allowAudio } from "../http.ts";
+import { output } from "../output-pins.ts";
 import { AudioSource } from "../output-registry.ts";
 import { music, remembered } from "../plugin.ts";
 import { Grant, requestLimit, trackLimit } from "./access.ts";
@@ -84,7 +85,13 @@ export default defineFacet((host, self) => {
 		(_params, _who, _access, live) => {
 			const runtime = live.registry(ServerRuntime);
 			const sources = live.follow((observer, ctx) => runtime.value.plugins.sources.listed(observer, ctx));
-			return { allowed: live.derive([sources], ([list]) => approvedAudio(list)) };
+			return {
+				allowed: live.derive([sources], ([list]) => approvedAudio(list)),
+				absent: live.derive(
+					[sources],
+					([list]) => list.kind === "ready" && !list.sources.some((s) => s.repository === output.id),
+				),
+			};
 		},
 		{ admit: (_params, who) => constant(who.kind === "person" ? allow({}) : deny("Personal player only")) },
 	);

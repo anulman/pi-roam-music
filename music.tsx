@@ -27,9 +27,7 @@ function Files({ connect }: SourceProps) {
 	return (
 		<section>
 			<h3>Files on this device</h3>
-			<small>
-				Choose audio you own, including synced Dropbox files. Audio stays on this device. Up to 64 MiB per track.
-			</small>
+			<small>Choose audio you own, including synced Dropbox files. Audio stays on this device.</small>
 			<input
 				hidden
 				type="file"
@@ -40,7 +38,7 @@ function Files({ connect }: SourceProps) {
 					pending.current?.abort();
 					const library = local(Array.from(event.currentTarget.files ?? []));
 					event.currentTarget.value = "";
-					if (!library.tracks.length) setNotice("Choose supported audio files up to 64 MiB.");
+					if (!library.tracks.length) setNotice("Choose supported audio files.");
 					else {
 						const controller = new AbortController();
 						pending.current = controller;
@@ -249,7 +247,7 @@ export function Music({
 				{access}
 				<h3>{library.name} connected</h3>
 				<VoiceStatus player={player} person={person} />
-				<small>Add audio files up to 64 MiB to the Dropbox app folder, then refresh.</small>
+				<small>Add audio files to the Dropbox app folder, then refresh.</small>
 				<output>{player.error}</output>
 				<button
 					type="button"

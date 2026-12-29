@@ -17,55 +17,6 @@ export const diagnosticCodes = Object.freeze([
 	"music.access.take.search",
 	"music.access.take.start",
 	"music.access.take.talk",
-	"music.controls.backward",
-	"music.controls.claim.child",
-	"music.controls.claim.top",
-	"music.controls.forward",
-	"music.controls.next",
-	"music.controls.pause",
-	"music.controls.play",
-	"music.controls.previous",
-	"music.controls.release",
-	"music.controls.seek",
-	"music.controls.stale",
-	"music.controls.stop",
-	"music.player.denied.browser",
-	"music.player.loss",
-	"music.player.native",
-	"music.player.native.resolved",
-	"music.player.phase.error",
-	"music.player.phase.idle",
-	"music.player.phase.loading",
-	"music.player.phase.paused",
-	"music.player.phase.playing",
-	"music.player.phase.talking",
-	"music.player.unprepared.aborted",
-	"music.player.unprepared.absent",
-	"music.player.unprepared.stale",
-	"music.prepare.abort.denied",
-	"music.prepare.abort.failed",
-	"music.prepare.abort.route",
-	"music.prepare.abort.timeout",
-	"music.prepare.bind",
-	"music.prepare.child",
-	"music.prepare.frame-miss",
-	"music.prepare.prime",
-	"music.prepare.stale",
-	"music.prepare.stale.epoch",
-	"music.prepare.stale.hidden",
-	"music.prepare.start",
-	"music.prepare.wait-context",
-	"music.prepare.wait-empty",
-	"music.prepare.wait-primer",
-	"music.stream.control",
-	"music.stream.deny",
-	"music.stream.fail",
-	"music.stream.mount",
-	"music.stream.open",
-	"music.stream.registered",
-	"music.stream.release",
-	"music.stream.seek",
-	"music.stream.serve",
 ] as const);
 type Code = (typeof diagnosticCodes)[number];
 const known = new Set<string>(diagnosticCodes);
@@ -95,8 +46,4 @@ function deliver(subscription: typeof active, code: Code) {
 }
 export function diag(code: Code) {
 	deliver(active, code);
-}
-export function captureDiagnostics(): Sink {
-	const subscription = active;
-	return (code) => deliver(subscription, code);
 }

@@ -1,5 +1,9 @@
 # Changes
 
+## [0.16.0]
+
+Music now provides a queue and bounded byte ranges to Pi Roam Audio. Use Play with or without Voice. With the matching Voice build, start Voice before playback to enable speech ducking. Local and Dropbox files no longer have a whole-file size limit. Without Audio, manual playback is limited to files you selected locally.
+
 ## [0.15.0]
 
 Try native browser playback for Dropbox and local FLAC on the shared Voice output. Start Voice prepares one seekable element for playback, speech ducking and track changes. Music registers system controls in the player frame. Browser and lock-screen support varies. Resume can now start a restored selection at its saved position after an authorized request.

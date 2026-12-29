@@ -7,6 +7,7 @@ import { decodeQueue, encodeQueue } from "../providers/cloud/queue-store.ts";
 import { deviceKey } from "../providers/cloud/vault.ts";
 import { Queue } from "../queue.ts";
 import { identify, QueueJournal, type QueueStore, restoreQueue, type SavedQueue, snapshot } from "../queue-memory.ts";
+import { bind } from "./fixture.ts";
 
 const make = (key: string) => {
 	const track = { id: crypto.randomUUID(), title: "Duplicate title", load: async () => new Blob(["sample"]) };
@@ -72,8 +73,7 @@ test("coalesced pending clear wins; stale writer does not issue any more writes"
 });
 test("restore does not load audio, keeps selected duplicate on reorder, seeks only after explicit play", async () => {
 	let loads = 0;
-	let starts = 0;
-	let position = 0;
+
 	const tracks = ["A", "B", "C"].map(make);
 	for (const t of tracks)
 		t.load = async () => {
@@ -96,36 +96,11 @@ test("restore does not load audio, keeps selected duplicate on reorder, seeks on
 	p.execute({ cmd: "move", position: 2, to: 1, revision: p.queue.revision });
 	assert.equal(p.queue.current, 1);
 	assert.equal(writes[0].seconds, 36);
-	Object.defineProperty(globalThis, "Audio", {
-		configurable: true,
-		value: class {
-			duration = 100;
-			paused = true;
-			onloadedmetadata?: () => void;
-			set src(_v: string) {
-				this.onloadedmetadata?.();
-			}
-			set currentTime(value: number) {
-				position = value;
-			}
-			get currentTime() {
-				return position;
-			}
-			async play() {
-				starts++;
-				this.paused = false;
-			}
-			pause() {
-				this.paused = true;
-			}
-			removeAttribute() {}
-			load() {}
-		},
-	});
-	await p.play();
-	assert.equal(starts, 1);
-	assert.equal(position, 36);
-	position = 43;
+	const out = bind(p, "x");
+	p.play();
+	assert.equal(out.state.position, 36);
+	assert.equal(out.items?.current.title, tracks[0].title);
+	out.report("playing", 43);
 	p.pause();
 	await new Promise((r) => setImmediate(r));
 	assert.equal(writes.at(-1)?.seconds, 43);

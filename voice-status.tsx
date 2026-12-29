@@ -16,10 +16,10 @@ function Recommendation({ state }: { state: "missing" | "disabled" | "incompatib
 	return (
 		<small data-audio-recommendation={state}>
 			{state === "missing"
-				? "Install Pi Audio for hands-free playback during voice conversations."
+				? "Install Pi Audio to play cloud and server tracks."
 				: state === "disabled"
-					? "Enable Pi Audio for hands-free playback during voice conversations."
-					: "Shared playback is unavailable. Check the installed Music, Voice and Pi Audio revisions."}{" "}
+					? "Enable Pi Audio to play cloud and server tracks."
+					: "Shared playback is unavailable. Check the installed Music and Pi Audio revisions."}{" "}
 			{owner ? (
 				<>
 					{state === "missing"
@@ -56,30 +56,31 @@ export function VoiceStatus({ player, person }: { player: Player; person: string
 		typeof AudioContext === "function" && typeof AudioContext.prototype.createMediaElementSource === "function";
 	const ready = player.speech.available && supported;
 	const playing = player.phase === "playing" || player.phase === "loading";
-	const { enabled, message, quiet } = player.speech;
+	const { enabled } = player.speech;
 	const state = player.speech.available
 		? "ready"
 		: installed === undefined
 			? "pending"
 			: manifest
-				? "incompatible"
+				? "manual"
 				: "absent";
 	const note = {
 		pending: "Checking Pi Speech compatibility…",
 		absent:
 			"Voice mode not detected. In Plugins, enable a Voice mode build with Voice Activity v1. Manual controls still work.",
-		incompatible: `Voice mode${manifest ? ` ${manifest.version}` : ""} did not provide Voice Activity v1. Check it is enabled in Plugins or switch to a verified compatible build.`,
-		unavailable: "Pi Speech is temporarily unavailable. Try again once Voice mode is ready.",
+		manual: "Voice is installed. Use Play for music; speech ducking requires Voice Activity.",
+
 		ready: !supported
 			? "This browser lacks Web Audio routing. Use Talk to pause manually."
-			: message ||
-				(enabled
-					? quiet
-						? "Speech detected · music reduced"
+			: enabled
+				? player.playbackGain === 0.2
+					? "Speech detected · music reduced"
+					: playing && player.playbackGain === undefined
+						? "Direct playback · no automatic ducking. Use Talk to pause."
 						: "Pi Speech ready · normal volume"
-					: playing
-						? "Pause first to enable ducking without changing the active audio route."
-						: "Pi Speech ready · ducking off"),
+				: playing
+					? "Pause first to enable ducking without changing the active audio route."
+					: "Pi Speech ready · ducking off",
 	}[state];
 	return (
 		<section data-speech={state}>
@@ -101,7 +102,7 @@ export function VoiceStatus({ player, person }: { player: Player; person: string
 						>
 							Lower music during speech · {loaded ? (wanted ? "On" : "Off") : "Checking…"}
 						</button>
-						{compatible && (
+						{compatible && ready && (
 							<>
 								<button
 									type="button"
@@ -117,12 +118,12 @@ export function VoiceStatus({ player, person }: { player: Player; person: string
 									{player.waitingForOutput
 										? "Waiting for system audio."
 										: player.sharedPlaying
-											? "Playing through Voice."
+											? "Playing through Pi Audio."
 											: player.sharedReady
 												? "Voice connected. Some tracks still need Play."
 												: shared.opted
 													? "Start Voice in this tab to prepare playback. This may play up to 125 ms of local silence, never a song."
-													: "Use the browser player instead of Voice output."}
+													: "Use Play to start music separately."}
 								</small>
 							</>
 						)}

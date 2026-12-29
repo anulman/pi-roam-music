@@ -1,6 +1,6 @@
 import { limit } from "../../local.ts";
 import { fileLabels, fileType, ordinal, textLabel } from "../../metadata.ts";
-import type { Library, Track } from "../../provider.ts";
+import type { ServerTrack, Track } from "../../provider.ts";
 
 export const servers = {
 	navidrome: { name: "Navidrome / OpenSubsonic", credential: "Player API key" },
@@ -188,12 +188,7 @@ async function* songs(kind: Server, read: Read): AsyncGenerator<Song> {
 	}
 }
 
-export async function openLibrary(
-	kind: Server,
-	address: string,
-	credential: string,
-	setup: AbortSignal,
-): Promise<Library> {
+export async function openLibrary(kind: Server, address: string, credential: string, setup: AbortSignal) {
 	const base = serverBase(address.trim());
 	if (!/^[a-zA-Z0-9_.~+/=:-]{1,2048}$/.test(credential))
 		throw new LibraryError("Enter a personal token or player key.");
@@ -257,7 +252,7 @@ export async function openLibrary(
 		}
 	}
 	try {
-		const tracks = new Map<string, Track>();
+		const tracks = new Map<string, ServerTrack>();
 		for await (const song of songs(kind, read)) {
 			if (tracks.size >= maxTracks)
 				throw new LibraryError(`Libraries larger than ${maxTracks} tracks aren't supported yet.`);

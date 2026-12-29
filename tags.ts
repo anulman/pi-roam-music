@@ -124,6 +124,7 @@ export async function readTags(tracks: readonly Track[], signal?: AbortSignal): 
 			if (latin.decode(bytes.subarray(0, 4)) === "fLaC") flac(bytes, tags);
 			else if (latin.decode(bytes.subarray(0, 3)) === "ID3") id3(bytes, tags);
 			results[i] = { ...track, ...tags, detail: tags.artist || track.detail };
+			selectedFiles.set(results[i], file);
 		}
 	}
 	await Promise.all([worker(), worker(), worker(), worker()]);

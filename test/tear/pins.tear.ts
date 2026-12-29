@@ -40,9 +40,8 @@ const pins = host({
 		s[name] = mode;
 		const installed = [...sources(output, s.audio), ...sources(provider, s.voice)];
 		assert(
-			approvedAudio({ kind: "ready", sources: installed, updateChecks: null }) ===
-				(s.audio === "ready" && s.voice === "ready"),
-			"both-exact-pins",
+			approvedAudio({ kind: "ready", sources: installed, updateChecks: null }) === (s.audio === "ready"),
+			"exact-audio-independent-of-voice",
 		);
 	},
 	observe: (s) => s,

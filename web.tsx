@@ -1,5 +1,6 @@
-import { contribute, defineFacet, plugin, Translations } from "@earendil-works/pi-roam/v1";
+import { contribute, defineFacet, type PluginName, plugin, Translations } from "@earendil-works/pi-roam/v1";
 import { PageConnection, pageHold, useHeld, useMe, useRegistry } from "@earendil-works/pi-roam/v1/web";
+import { usePluginInfo } from "@earendil-works/pi-roam/v1/web/kit";
 import { preferenceSection } from "@earendil-works/pi-roam/v1/web/preferences";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useLayoutEffect, useSyncExternalStore } from "react";
@@ -9,7 +10,7 @@ import { inspect } from "./debug-web.ts";
 import type { VoiceActivity } from "./duck.ts";
 import { useDucking, useRequestedSettings, useSharedOutput } from "./duck-setting.ts";
 import { Mini, Music } from "./music.tsx";
-import { MediaBridge } from "./now-playing.tsx";
+import { LockPolicy } from "./now-playing.tsx";
 import { output, provider } from "./output-pins.ts";
 import { AudioClients, AudioSource, Inbox, serveInbox } from "./output-registry.ts";
 
@@ -19,6 +20,8 @@ import { providers as cloud } from "./providers/cloud/index.ts";
 import { Memory, RememberContext, useMemory } from "./providers/cloud/remember.tsx";
 import { providers as servers } from "./providers/servers/index.ts";
 
+const audioId = "anulman.audio" as PluginName;
+const audioNames = [audioId];
 const providers = [...cloud, ...servers];
 function Note() {
 	return (
@@ -50,11 +53,24 @@ export default defineFacet((host, self) => {
 		const person = usePerson();
 		const port = portFor(useRegistry(Inbox));
 		const connected = useRegistry(PageConnection) === "connected";
-		const source = useHeld(AudioSource, person && port ? {} : undefined, ["allowed"]);
+		const source = useHeld(AudioSource, person ? {} : undefined, ["allowed", "absent"]);
+		const info = usePluginInfo(audioNames);
+		const absent =
+			connected &&
+			!!person &&
+			source.kind === "ready" &&
+			source.held.data.absent &&
+			!!info &&
+			!info.has(audioId) &&
+			!port;
+		useLayoutEffect(() => {
+			player.standalone(absent);
+			return () => player.standalone(false);
+		}, [absent]);
 		const allowed = connected && source.kind === "ready" && source.held.data.allowed;
 		useLayoutEffect(() => {
 			if (!person || !port || !allowed) return;
-			return player.bindPort(person, (receiver, permission) => port.client(key, receiver, permission));
+			return player.bindPort(person, (permission) => port.driver(key, permission));
 		}, [person, port, allowed]);
 		return null;
 	});
@@ -101,7 +117,7 @@ export default defineFacet((host, self) => {
 	}
 	pageHold(self, function NowPlayingSession() {
 		const person = usePerson();
-		return person ? <MediaBridge key={person} player={player} person={person} /> : null;
+		return person ? <LockPolicy key={person} player={player} person={person} /> : null;
 	});
 	function Settings() {
 		const person = usePerson();

@@ -33,7 +33,7 @@ const service = host({
 		try {
 			const lib = await restoreDropbox(grant, outer.signal);
 			const stop = new AbortController();
-			const maybe = cmd === "partial" ? lib.tracks[0].load(stop.signal) : lib.refresh();
+			const maybe = cmd === "partial" ? lib.tracks[0].file.read(0, 1, stop.signal) : lib.refresh();
 			const done = Promise.allSettled([maybe, lib.refresh(), lib.refresh()]);
 			await started.promise;
 			if (cmd === "cancel") outer.abort();

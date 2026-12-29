@@ -175,13 +175,13 @@ test("Music in Roam preferences", { timeout: 180000 }, async () => {
 		const path = `/w/${pi}/${session}?modal=pi.chrome.me/music`;
 		await page.open(path);
 		await wait(`document.querySelector('[data-music="player"]')?.innerText.includes('Reloaded')`);
-		await wait(`${duck}==='true'`);
+		await wait(`${duck}===${JSON.stringify(String(!!process.env.VOICE_PLUGIN))}`);
 		assert.equal(existsSync(receipt), false);
 		issue(by.person);
 		await page.open(path);
 		await wait(`${duck}==='true'`);
 		for (let i = 0; i < 50 && !existsSync(receipt); i++) await new Promise((r) => setTimeout(r, 50));
-		assert.deepEqual(JSON.parse(readFileSync(receipt, "utf8")), { saved: true, enabled: true });
+		assert.deepEqual(JSON.parse(readFileSync(receipt, "utf8")), { saved: true, enabled: !!process.env.VOICE_PLUGIN });
 		await page.open(path);
 		await wait(`${duck}==='true'`);
 		assert.deepEqual(await b.evaluate("[window.restored,window.listed,window.sound]"), [1, 1, 0]);
@@ -254,8 +254,10 @@ test("Music in Roam preferences", { timeout: 180000 }, async () => {
 		await b.evaluate(`(()=>{
     const data=new DataTransfer();
     window.plays=0;
-    window.Audio=class {
-     duration=125;currentTime=0;paused=true;
+    window.Audio=class extends EventTarget {
+     duration=125;time=0;paused=true;
+     get currentTime(){return this.time}
+     set currentTime(value){this.time=value;this.dispatchEvent(new Event("timeupdate"))}
      async play(){this.paused=false; window.plays++;this.onplaying?.();}
      pause(){this.paused=true;this.onpause?.()}
      removeAttribute(){}

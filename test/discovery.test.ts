@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { discover, filterTracks } from "../discovery.ts";
 import { local } from "../local.ts";
-import type { Track } from "../provider.ts";
+import type { ServerTrack, Track } from "../provider.ts";
 import { readTags } from "../tags.ts";
 
 const u32 = (n: number) => {
@@ -31,7 +31,7 @@ function mp3(version: number) {
 	);
 	return Buffer.concat([Buffer.from("ID3"), Buffer.of(version, 0, 0, 0, 0, 0, frames.length), frames]);
 }
-function item(meta: Partial<Track> = {}): Track {
+function item(meta: Partial<ServerTrack> = {}): Track {
 	return {
 		id: crypto.randomUUID(),
 		title: "Demo",

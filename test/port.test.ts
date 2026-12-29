@@ -11,9 +11,10 @@ import {
 import { output } from "../output-pins.ts";
 import { Inbox, serveInbox } from "../output-registry.ts";
 import { Player } from "../player.ts";
+import { Output } from "./fixture.ts";
 
 test("the inbox selects only the exact Audio route and exposes no callable registry value", async () => {
-	const port = { client: () => undefined };
+	const port = { driver: () => undefined };
 	let resolve: ReturnType<typeof serveInbox> | undefined;
 	const adapter = {
 		name: "test-client",
@@ -55,24 +56,22 @@ test("revoking a binding retires its receiver even after a new connection", () =
 	const p = new Player();
 	const task = new AbortController();
 	p.beginRestore("me", task.signal);
-	const peer = new AbortController();
-	let old: typeof p.receiver | undefined;
-	const end = p.bindPort("me", (receiver) => {
-		old = receiver;
-		return peer.signal;
+	const peer = new Output();
+	let permission: AbortSignal | undefined;
+	const end = p.bindPort("me", (signal) => {
+		permission = signal;
+		return peer;
 	});
-	assert.ok(old && end);
-	assert.equal(old.prepare(), false);
+	assert.ok(end);
 	p.configureShared("me", true);
-	assert.ok(old.prepare());
-	peer.abort();
-	assert.equal(p.sharedEnabled, false);
+	assert.equal((peer.commands.at(-1) as { shared: boolean }).shared, true);
+	peer.live.abort();
+	assert.equal(permission?.aborted, true);
 	assert.equal(p.pairedWith("me"), undefined);
-	const close = p.bindPort("me", () => new AbortController().signal);
-	p.configureShared("me", true);
+	const second = new Output();
+	const close = p.bindPort("me", () => second);
 	end();
-	assert.equal(old.prepare(), false);
-	assert.ok(p.pairedWith("me"));
+	assert.equal(p.pairedWith("me"), second.signal);
 	close?.();
 	p.disconnect();
 });

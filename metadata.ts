@@ -24,7 +24,7 @@ export function fileType(input: unknown) {
 	return typeof input === "string" && /^[a-z0-9]{1,12}$/i.test(input) ? input.toLowerCase() : undefined;
 }
 
-const folders = new WeakMap<Track["load"], string>();
+const folders = new WeakMap<object, string>();
 function relativeFolders(relative?: string) {
 	if (!relative || /^(?:[a-z]+:|[\\/~])/i.test(relative) || relative.includes("\\")) return [];
 	const parts = relative.split("/").slice(0, -1);
@@ -34,12 +34,12 @@ function relativeFolders(relative?: string) {
 
 export function withFolders<T extends Track>(track: T, relative?: string): T {
 	const parts = relativeFolders(relative);
-	if (parts.length > 1) folders.set(track.load, parts.slice(-16, -1).join(" "));
+	if (parts.length > 1) folders.set(track.file ?? track.load, parts.slice(-16, -1).join(" "));
 	return track;
 }
 
 export function folderTerms(track: Track) {
-	return folders.get(track.load);
+	return folders.get(track.file ?? track.load);
 }
 
 export function fileLabels(name: unknown, relative?: string) {

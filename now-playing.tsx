@@ -1,7 +1,7 @@
 import { bool } from "@earendil-works/pi-roam/v1";
 import { plugin, slotOf, useHost } from "@earendil-works/pi-roam/v1/web";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { MusicSession } from "./media-session.ts";
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+
 import styles from "./player.module.css";
 import type { Player } from "./player.ts";
 import type { Track } from "./provider.ts";
@@ -18,15 +18,6 @@ export function NowPlaying({ player, compact = false }: { player: Player; compac
 	const token = player.seekToken;
 	const drag = useRef<number | undefined>(undefined);
 	const [preview, setPreview] = useState<{ token: number; value: number }>();
-	const [, redraw] = useState(0);
-	const running = player.phase === "playing" && !player.waitingForOutput;
-	useEffect(() => {
-		if (!running) return;
-		const timer = setInterval(() => {
-			if (!document.hidden) redraw((n) => n + 1);
-		}, 500);
-		return () => clearInterval(timer);
-	}, [running]);
 	const track = player.track;
 	if (!track) return null;
 	const duration = player.duration;
@@ -114,48 +105,11 @@ export function LockScreen({ person }: { person: string }) {
 		</section>
 	);
 }
-export function MediaBridge({ person, player }: { person: string; player: Player }) {
+export function LockPolicy({ person, player }: { person: string; player: Player }) {
 	const { ready, on } = useLock(person);
 	useLayoutEffect(() => {
-		if (!ready || !on) return;
-		const session = new MusicSession();
-		const sync = () => {
-			const track = player.track,
-				key = player.mediaClaim,
-				request = player.mediaKey;
-			const data =
-				track && key && request && player.belongsTo(person)
-					? {
-							key,
-							title: track.title,
-							filename: track.filename,
-							artist: track.artist,
-							album: track.album,
-							position: player.position,
-							duration: player.duration,
-							playing: player.phase === "playing" && !player.waitingForOutput,
-							seekable: player.seekable,
-						}
-					: undefined;
-			session.update(
-				data,
-				(action, seconds) => {
-					if (key && request) player.remote(request, action, seconds, () => session.owns(key));
-				},
-				player.mediaWindow,
-			);
-		};
-		const off = player.subscribe(sync);
-		const offPosition = player.observePosition(() => {
-			if (session.owns(player.mediaClaim)) sync();
-		});
-		sync();
-		return () => {
-			offPosition();
-			player.releaseRemote();
-			off();
-			session.dispose();
-		};
+		player.configureLock(person, ready && on);
+		return () => player.configureLock(person, false);
 	}, [on, ready, person, player]);
 	return null;
 }

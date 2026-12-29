@@ -1,11 +1,10 @@
 import type { ComponentType } from "react";
 
-export interface FlacFile {
+export interface RangeFile {
 	size: number;
-	read(offset: number, count: number, signal: AbortSignal): Promise<Uint8Array>;
+	read(offset: number, count: number, signal: AbortSignal): Promise<Uint8Array<ArrayBuffer>>;
 }
-export interface Track {
-	flac?: FlacFile;
+interface Labels {
 	id: string;
 	title: string;
 	detail?: string;
@@ -16,8 +15,12 @@ export interface Track {
 	type?: string;
 	disc?: number;
 	track?: number;
+}
+export interface ServerTrack extends Labels {
+	file?: never;
 	load(signal: AbortSignal): Promise<Blob>;
 }
+export type Track = ServerTrack | (Labels & { file: RangeFile; load?: never });
 
 export interface Library {
 	remembered?: boolean;

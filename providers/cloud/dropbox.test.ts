@@ -19,7 +19,7 @@ function fixture(t: { after: (f: () => void) => void }, ...responses: unknown[])
 	globalThis.fetch = async (input, init) => {
 		assert.equal(init?.redirect, "error");
 		assert.equal(init?.cache, "no-store");
-		assert.equal(init?.method, "POST");
+		assert.equal(init?.method, String(input).endsWith("/download") ? "GET" : "POST");
 		assert.equal(init?.credentials, "omit");
 		assert.equal(init?.referrerPolicy, "no-referrer");
 		requests.push({ url: new URL(String(input)), body: String(init?.body), headers: new Headers(init?.headers) });
@@ -34,7 +34,11 @@ test("read-only S256 approval, app-folder root, pagination and lazy playback; no
 	const requests = fixture(
 		t,
 		grant,
-		{ entries: [file, { ...file, size: 65 * 1024 * 1024 }], has_more: true, cursor: "next" },
+		{
+			entries: [file, { ...file, name: "Tall.m4a", rev: "123abc123", size: 65 * 1024 * 1024 }],
+			has_more: true,
+			cursor: "next",
+		},
 		{
 			entries: [
 				{ ...file, name: "ignored.txt" },
@@ -42,7 +46,7 @@ test("read-only S256 approval, app-folder root, pagination and lazy playback; no
 			],
 			has_more: false,
 		},
-		new Response(new Uint8Array([1, 2, 3])),
+		new Response(new Uint8Array([1, 2, 3]), { status: 206, headers: { "Content-Range": "bytes 0-2/3" } }),
 	);
 	const start = await beginDropbox(key);
 	const { origin, searchParams } = new URL(start.url);
@@ -67,15 +71,15 @@ test("read-only S256 approval, app-folder root, pagination and lazy playback; no
 	assert.deepEqual(JSON.parse(requests[2].body), { cursor: "next" });
 	assert.deepEqual(
 		library.tracks.map((t) => t.title),
-		["Applause", "Silence"],
+		["Applause", "Silence", "Tall"],
 	);
 	assert.doesNotMatch(JSON.stringify(library), /synthetic|test code|Test &|a000000001/);
-	assert.equal((await library.tracks[1].load(open())).size, 3);
+	assert.equal((await library.tracks[1].file!.read(0, 3, open())).length, 3);
 	assert.equal(requests[3].url.href, "https://content.dropboxapi.com/2/files/download");
 	assert.equal(requests[3].headers.get("Authorization"), "Bearer synthetic");
 	assert.equal(requests[3].headers.get("Dropbox-API-Arg"), JSON.stringify({ path: `rev:${file.rev}` }));
 	library.dispose?.();
-	await assert.rejects(library.tracks[1].load(open()), { name: "AbortError" });
+	await assert.rejects(library.tracks[1].file!.read(0, 3, open()), { name: "AbortError" });
 	assert.equal(requests.length, 4);
 });
 
@@ -102,9 +106,9 @@ test("aborted requests fail closed without an account fallback; truncated downlo
 	const start = await beginDropbox(key);
 	await assert.rejects(start.complete("test", AbortSignal.abort()), { name: "AbortError" });
 	const library = await start.complete("test", open());
-	await assert.rejects(library.tracks[0].load(AbortSignal.abort()), { name: "AbortError" });
+	await assert.rejects(library.tracks[0].file!.read(0, 3, AbortSignal.abort()), { name: "AbortError" });
 	assert.equal(requests.length, 2);
-	await assert.rejects(library.tracks[0].load(open()), /Unexpected response/);
+	await assert.rejects(library.tracks[0].file!.read(0, 3, open()), /Unexpected response/);
 });
 
 test("empty app folder connects, refresh reads root again and never creates a folder", async (t) => {
@@ -193,7 +197,7 @@ test("rev-bound FLAC ranges require exact partial responses; ignored and oversiz
 	t.after(() => {
 		globalThis.fetch = prior;
 	});
-	const size = 42 * 1024 * 1024;
+	const size = 96 * 1024 * 1024;
 	const headers = { "Content-Range": `bytes 3-6/${size}` };
 	let canceled = 0;
 	const reply = (status: number, fields: Record<string, string>, bytes: number) =>
@@ -230,7 +234,7 @@ test("rev-bound FLAC ranges require exact partial responses; ignored and oversiz
 		return results.shift()!;
 	};
 	const lib = await (await beginDropbox(key)).complete("test", open());
-	const fileSource = lib.tracks[0].flac!;
+	const fileSource = lib.tracks[0].file!;
 	await assert.rejects(fileSource.read(0, 262145, open()));
 	for (let i = 0; i < 4; i++) await assert.rejects(fileSource.read(3, 4, open()));
 	assert.equal(canceled, 3);

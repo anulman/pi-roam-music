@@ -1,6 +1,6 @@
-import { formats, limit } from "../../local.ts";
+import { formats } from "../../local.ts";
 import { fileLabels, textLabel, withFolders } from "../../metadata.ts";
-import type { FlacFile, Library, Track } from "../../provider.ts";
+import type { Library, RangeFile, Track } from "../../provider.ts";
 import { identify } from "../../queue-memory.ts";
 
 export class DropboxError extends Error {}
@@ -13,12 +13,6 @@ export type Grant = { appKey: string; refresh: string };
 const endpoint = "https://api.dropboxapi.com/oauth2/token";
 
 const scopes = ["files.metadata.read", "files.content.read"];
-const mime: Record<string, string> = {
-	mp3: "mpeg",
-	m4a: "mp4",
-	opus: "ogg",
-	aif: "aiff",
-};
 const denied = "Dropbox access failed. Check the key, code and permissions, then reconnect.";
 const tooLarge = "Too many entries. Choose a smaller Dropbox folder.";
 const invalid = "Unexpected response from Dropbox.";
@@ -144,7 +138,7 @@ export function restoreDropbox(grant: Grant, pending: AbortSignal) {
 	return library(pending, grant);
 }
 
-function flacFile(authorized: typeof request, signal: AbortSignal, rev: string, size: number): FlacFile {
+function rangeFile(authorized: typeof request, signal: AbortSignal, rev: string, size: number): RangeFile {
 	return {
 		size,
 		async read(start, count, stop) {
@@ -203,6 +197,7 @@ async function list(authorized: typeof request, signal: AbortSignal, handles: Ma
 	const seen = new Set<string>();
 	let cursor: string | undefined;
 	let scanned = 0;
+
 	for (;;) {
 		signal.throwIfAborted();
 		const response = await authorized(`https://api.dropboxapi.com/2/files/list_folder${cursor ? "/continue" : ""}`, {
@@ -215,11 +210,11 @@ async function list(authorized: typeof request, signal: AbortSignal, handles: Ma
 		const page = await response.json().catch(() => null);
 		if (!Array.isArray(page?.entries) || typeof page.has_more !== "boolean") throw new DropboxError(invalid);
 		scanned += page.entries.length;
-		if (scanned > 5000) throw new DropboxError(tooLarge);
+		if (scanned > 50000) throw new DropboxError(tooLarge);
 		for (const file of page.entries) {
 			if (file?.[".tag"] !== "file" || typeof file.name !== "string" || !formats.test(file.name)) continue;
-			if (file.is_downloadable === false || !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > limit)
-				continue;
+			if (file.is_downloadable === false || !Number.isSafeInteger(file.size) || file.size <= 0) continue;
+			if (tracks.length >= 5000) throw new DropboxError(tooLarge);
 			const { name, rev, size } = file;
 			if (typeof rev !== "string" || !/^[a-f0-9]{9,128}$/i.test(rev)) throw new DropboxError(invalid);
 			const relative =
@@ -228,7 +223,7 @@ async function list(authorized: typeof request, signal: AbortSignal, handles: Ma
 					: undefined;
 			const labels = fileLabels(name, relative);
 			const title = textLabel(labels.filename?.replace(formats, "")) || labels.filename || "Untitled";
-			const ext = labels.type || "";
+
 			const identity =
 				typeof file.id === "string" && /^id:[A-Za-z0-9_-]{1,256}$/.test(file.id)
 					? JSON.stringify([file.id, rev, size])
@@ -242,36 +237,7 @@ async function list(authorized: typeof request, signal: AbortSignal, handles: Ma
 						id,
 						title,
 						detail: labels.directory,
-						flac: ext === "flac" ? flacFile(authorized, signal, rev, size) : undefined,
-						async load(stop) {
-							const combined = AbortSignal.any([stop, signal]);
-							combined.throwIfAborted();
-							const result = await authorized("https://content.dropboxapi.com/2/files/download", {
-								signal: combined,
-								headers: {
-									"Dropbox-API-Arg": JSON.stringify({ path: `rev:${rev}` }),
-								},
-							});
-							const length = result.headers.get("Content-Length");
-							if (length && Number(length) !== size) throw new DropboxError(invalid);
-							const reader = result.body?.getReader();
-							if (!reader) throw new DropboxError(invalid);
-							const chunks: BlobPart[] = [];
-							let bytes = 0;
-							for (;;) {
-								const { done, value } = await reader.read();
-								if (done) break;
-								bytes += value.byteLength;
-								if (bytes > size) {
-									await reader.cancel();
-									throw new DropboxError(invalid);
-								}
-								chunks.push(value);
-							}
-							combined.throwIfAborted();
-							if (bytes !== size) throw new DropboxError(invalid);
-							return new Blob(chunks, { type: `audio/${mime[ext] ?? ext}` });
-						},
+						file: rangeFile(authorized, signal, rev, size),
 					},
 					relative,
 				),

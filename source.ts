@@ -1,0 +1,103 @@
+import type { Item, MediaFile } from "./driver-contract.ts";
+import { limit } from "./local.ts";
+import { textLabel } from "./metadata.ts";
+import type { ServerTrack, Track } from "./provider.ts";
+
+const formats = new Map([
+	["mp3", "audio/mpeg"],
+	["m4a", "audio/mp4"],
+	["mp4", "audio/mp4"],
+	["ogg", "audio/ogg"],
+	["opus", "audio/ogg"],
+	["flac", "audio/flac"],
+	["wav", "audio/wav"],
+	["aac", "audio/aac"],
+	["aif", "audio/aiff"],
+	["aiff", "audio/aiff"],
+]);
+
+function lazyBlob(track: ServerTrack, lifetime: AbortSignal) {
+	let pending: { blob: Promise<Blob>; cancel: AbortController; waiters: number } | undefined;
+	lifetime.addEventListener(
+		"abort",
+		() => {
+			pending = undefined;
+		},
+		{ once: true },
+	);
+	async function file(stop: AbortSignal) {
+		stop.throwIfAborted();
+		lifetime.throwIfAborted();
+		if (!pending) {
+			const cancel = new AbortController();
+			const blob = track.load(AbortSignal.any([lifetime, cancel.signal])).then((data) => {
+				if (!(data instanceof Blob) || !data.size || data.size > limit) throw Error("Invalid media response");
+				return data;
+			});
+			pending = { blob, cancel, waiters: 0 };
+		}
+		const task = pending;
+		task.waiters++;
+		const aborted = Promise.withResolvers<never>();
+		const signal = AbortSignal.any([lifetime, stop]);
+		const abort = () => aborted.reject(signal.reason);
+		signal.addEventListener("abort", abort, { once: true });
+		try {
+			const blob = await Promise.race([task.blob, aborted.promise]);
+			signal.throwIfAborted();
+			return blob;
+		} catch (error) {
+			if (task.waiters === 1 && pending === task) {
+				pending = undefined;
+				task.cancel.abort();
+			}
+			throw error;
+		} finally {
+			task.waiters--;
+			signal.removeEventListener("abort", abort);
+		}
+	}
+	return {
+		size: 0,
+		async length(stop: AbortSignal) {
+			return (await file(stop)).size;
+		},
+		async read(start: number, count: number, stop: AbortSignal) {
+			const blob = await file(stop);
+			return new Uint8Array(await blob.slice(start, start + count).arrayBuffer());
+		},
+	};
+}
+
+export function source(track: Track) {
+	const access = new AbortController();
+	const file: Omit<MediaFile, "mime"> = track.file ? track.file : lazyBlob(track, access.signal);
+	const item: Item = {
+		id: crypto.randomUUID(),
+		title: textLabel(track.title) ?? textLabel(track.filename) ?? "Music",
+		artist: textLabel(track.artist),
+		album: textLabel(track.album),
+		size: file.size,
+		mime: formats.get(track.type ?? "") ?? "audio/mpeg",
+		...(file.length ? { length: file.length } : {}),
+		async read(start, count, signal) {
+			const stop = AbortSignal.any([signal, access.signal]);
+			stop.throwIfAborted();
+			if (
+				!Number.isSafeInteger(start) ||
+				start < 0 ||
+				!Number.isSafeInteger(count) ||
+				count <= 0 ||
+				count > 256 * 1024 ||
+				!Number.isSafeInteger(start + count) ||
+				(file.size > 0 && start + count > file.size)
+			)
+				throw Error("Invalid range");
+			const bytes = await file.read(start, count, stop);
+			stop.throwIfAborted();
+			if (bytes.byteLength !== count) throw Error("Short read");
+			return bytes;
+		},
+	};
+	return { item, close: () => access.abort() };
+}
