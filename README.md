@@ -13,8 +13,8 @@ pi-roam plugin install https://github.com/anulman/pi-roam-music
 Install [Audio](https://github.com/anulman/pi-roam-audio) to stream tracks from your local library, Dropbox or a personal server and use native playback controls. Voice is optional. With no Voice or with stock Voice, use **Play**. For shared playback and speech ducking, use the matching [Voice build](https://github.com/anulman/pi-roam-voice) instead of stock Voice. Install by exact HTTPS commit:
 
 ```text
-https://github.com/anulman/pi-roam-audio@8e0335e7c1cbd3dde157e9585270e9dc2e122128
-https://github.com/anulman/pi-roam-voice@b0a2e9b278bd191b36d89ca72d75b8c50c28150d
+https://github.com/anulman/pi-roam-audio@0c2713b8d5d12ca4403ab7a6ee98f7c6b94e95cc
+https://github.com/anulman/pi-roam-voice@e2690384d1891082122c1f4daa34a0bb3abfe02e
 ```
 
 For Music use `https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA` with the exact commit you reviewed. When Audio is absent, you can still play a selected local file manually in the foreground. Music does not switch to a second player if Audio is disabled, incompatible or disconnected. Installing a plugin grants it access to your Pi. Wait until calls are idle because plugin changes can disconnect open pages.
@@ -95,10 +95,10 @@ For a development checkout run `npm install --ignore-scripts`, `npm run check`, 
 
 ## Optional diagnostics
 
-For chat-controlled diagnostics, install [Pi Roam Debug](https://github.com/anulman/pi-roam-debug) using this exact source:
+For chat-controlled diagnostics, install [Pi Roam PlugDebug](https://github.com/anulman/pi-roam-plugdebug) using this exact source:
 
-`https://github.com/anulman/pi-roam-debug@7ad8ef781efb3ca99be24cf2b8264eb5d5d4ddc3`
+`https://github.com/anulman/pi-roam-plugdebug@b6ce277b770adfbf21c705dc68ec50b8c879f88b`
 
 Collection is off by default. Ask the assistant to turn on debug mode, reproduce the issue, then ask it to read the events. The local buffer rolls over after three minutes. Events read into chat may remain in the conversation after collection stops.
 
-Music works without Debug. When Debug is absent, Pi Roam reports the optional `anulman.debug.catalog` contribution as `registry_undeclared` on the server and ignores it. This does not prevent music commands or grant access to the library.
+Music works without PlugDebug. When PlugDebug is absent, Pi Roam reports the optional `anulman.debug.catalog` contribution as `registry_undeclared` on the server and ignores it. This does not prevent music commands or grant access to the library.
