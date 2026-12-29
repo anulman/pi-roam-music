@@ -13,8 +13,8 @@ pi-roam plugin install https://github.com/anulman/pi-roam-music
 For optional shared playback, install all three repositories by explicit HTTPS commit, not a branch, tag or folder. Use the following [Audio](https://github.com/anulman/pi-roam-audio) and [Voice](https://github.com/anulman/pi-roam-voice) commits with this Music release:
 
 ```text
-https://github.com/anulman/pi-roam-audio@8d6f7b60546378bbda1b6b17e331e5df0c3a6177
-https://github.com/anulman/pi-roam-voice@aa5fd856d384bb65479125c67a62d393a2461196
+https://github.com/anulman/pi-roam-audio@95850259a99c7781d462e7d17396674d2409aa19
+https://github.com/anulman/pi-roam-voice@48d75610d8384fdbddfff3938a7aa34f92444043
 ```
 
 For Music use `https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA` with the exact commit you reviewed. Unpinned Music supports standalone playback. Installing a plugin grants it access to your Pi. Wait until calls are idle because plugin changes can disconnect open pages.
@@ -116,3 +116,11 @@ For a development checkout run `npm install --ignore-scripts`, `npm run check`, 
 Run `npm run test:duck` with `VOICE_BASELINE` and `VOICE_PLUGIN` pointing to isolated stock and activity-enabled Voice mode sources to exercise all three compatibility cases. Without those inputs the test covers absence only. It uses a real Chromium Web Audio graph with simulated media transport, synthetic flags and an offline signal. No microphone, external media or account is needed.
 
 Optional browser fixtures use Playwright and esbuild. Point `AUDIO_PLUGIN` at a compatible Audio checkout, `SILENT_FLAC` at short generated silence and `SILENT_LONG` at generated silence exceeding the decoded size limit. Do not run tests against personal media or accounts.
+
+## Optional diagnostics
+
+For chat-controlled diagnostics, install [Pi Roam Debug](https://github.com/anulman/pi-roam-debug) using this exact source:
+
+`https://github.com/anulman/pi-roam-debug@7ad8ef781efb3ca99be24cf2b8264eb5d5d4ddc3`
+
+Collection is off by default. Ask the assistant to turn on debug mode, reproduce the issue, then ask it to read the events. The local buffer rolls over after three minutes. Events read into chat may remain in the conversation after collection stops.
