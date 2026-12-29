@@ -122,14 +122,7 @@ export class NativeFrame {
 	}
 	createAudio() {
 		const view = this.#frame.contentWindow;
-		if (
-			this.#closed ||
-			!view ||
-			!this.#worker?.controller ||
-			this.#worker.controller.scriptURL !== this.#script ||
-			view.location.pathname !== path
-		)
-			return;
+		if (this.#closed || !view || view.location.pathname !== path) return;
 		return view.document.createElement("audio");
 	}
 	open(file: FlacFile, signal: AbortSignal, audio: HTMLAudioElement, failed: () => void) {

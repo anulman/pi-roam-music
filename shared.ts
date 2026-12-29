@@ -40,6 +40,7 @@ export interface SharedOutput {
 		primerPaused?: boolean,
 	): Promise<SharedTrack>;
 	readonly epoch: number;
+	readonly startupEpoch?: Promise<number>;
 	readonly available: boolean;
 	readonly sampleRate: number;
 	revoke(): void;

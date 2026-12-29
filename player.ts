@@ -107,10 +107,11 @@ export class Player {
 	get mediaWindow() {
 		return this.#getNative()?.audio.ownerDocument.defaultView ?? undefined;
 	}
+	#cancelBind?: () => void;
 	#bindNative() {
 		const output = this.#output,
 			prepared = this.#spare;
-		if (!output?.native || !prepared?.primed || this.#hidden() || !output.available || this.#native) return;
+		if (!output?.native || !prepared?.primed || this.#hidden() || this.#native) return;
 		const primer = prepared.claimPause();
 		const audio = prepared.take();
 		if (!audio) return;
@@ -118,18 +119,39 @@ export class Player {
 		audio.removeAttribute("src");
 		audio.load();
 		if (!audio.ownerDocument?.defaultView || audio.ownerDocument === document) return;
+		const deadline = performance.now() + 1500;
+		const permission = this.#permission,
+			intent = this.#intent;
+		let epoch = -1;
+		let retry: ReturnType<typeof setTimeout> | undefined;
+		const cancel = () => {
+			clearTimeout(retry);
+			if (this.#cancelBind === cancel) this.#cancelBind = undefined;
+		};
+		this.#cancelBind = cancel;
 		const bind = () => {
+			if (this.#cancelBind !== cancel) return;
+
 			if (
 				this.#output !== output ||
 				!this.#opted ||
 				this.#native ||
 				this.#hidden() ||
-				!output.available ||
+				permission !== this.#permission ||
+				intent !== this.#intent ||
 				!audio.paused ||
-				audio.networkState !== 0 ||
-				audio.readyState !== 0
+				systemPaused(false) ||
+				epoch < 0 ||
+				epoch !== output.epoch ||
+				!output.available ||
+				performance.now() >= deadline
 			)
+				return cancel();
+			if (audio.networkState !== 0 || audio.readyState !== 0) {
+				retry = setTimeout(bind, retry === undefined ? 0 : 16);
 				return;
+			}
+			cancel();
 			const route = output.native?.(audio);
 			if (!route || route.signal.aborted) return;
 			this.#native = { route, audio, primer };
@@ -149,11 +171,12 @@ export class Player {
 			);
 			route.gain(this.speech.enabled && this.speech.quiet ? 0.2 : 1);
 		};
-		if (audio.networkState === 0) bind();
-		else {
-			audio.addEventListener("emptied", bind, { once: true });
-			setTimeout(bind, 80);
-		}
+		const start = (first: number) => {
+			epoch = first;
+			bind();
+		};
+		if (output.startupEpoch) void output.startupEpoch.then(start, cancel);
+		else start(output.epoch);
 	}
 	#closeFrame() {
 		this.#native?.route.dispose();
@@ -165,6 +188,7 @@ export class Player {
 	#spare?: PreparedAudio;
 	#preparedRoute?: { output: SharedOutput; epoch: number; reason: string };
 	#cancelPending() {
+		this.#cancelBind?.();
 		this.#pendingAudio?.dispose();
 		this.#pendingAudio = undefined;
 	}
@@ -334,6 +358,7 @@ export class Player {
 		closed: (output) => {
 			if (this.#output !== output) return;
 			this.#output = undefined;
+			this.#cancelBind?.();
 			this.#native?.route.dispose();
 			if (this.#pendingStart) this.#blocked("Voice output ended.");
 			this.#spare?.dispose();
@@ -615,7 +640,11 @@ export class Player {
 		if (this.#pendingSwitch && !this.#hidden()) this.#invalidateSwitch();
 
 		this.#progressCheckpoint();
-		this.#bindNative();
+		if (this.#hidden() && this.#output?.native && !this.#native) {
+			this.#cancelBind?.();
+			this.#spare?.dispose();
+			this.#spare = undefined;
+		}
 
 		this.#expire();
 		if (this.phase === "loading" && !this.#canPlayPrepared())
