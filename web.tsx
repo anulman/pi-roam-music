@@ -5,7 +5,7 @@ import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { libraryId } from "./commands/consent.ts";
 import { useHasSavedAccess } from "./commands/saved.tsx";
-import { AccessPanel, AccessStatus, CommandControls, installAccessCard } from "./commands/web.tsx";
+import { AccessPanel, AccessStatus, CommandControls, installAccessCard, remount } from "./commands/web.tsx";
 import { inspect } from "./debug-web.ts";
 import type { VoiceActivity } from "./duck.ts";
 import { Mini, Music } from "./music.tsx";
@@ -46,9 +46,11 @@ export default defineFacet((host, self) => {
 	const memory = new Memory(player);
 	const key = Object.freeze({ audio: output.commit, provider });
 	const portFor = serveInbox(host);
+	let binding: { person: string; port: object; guard: string; close?: () => void } | undefined;
 	self.contribute(AudioClients, key);
 	pageHold(self, function SharedOutput() {
 		const person = usePerson();
+		useLayoutEffect(() => () => remount(player), []);
 		const port = portFor(useRegistry(Inbox));
 		const connected = useRegistry(PageConnection) === "connected";
 		const source = useHeld(AudioSource, person ? {} : undefined, ["allowed", "guard"]);
@@ -59,17 +61,31 @@ export default defineFacet((host, self) => {
 		const epoch = useSyncExternalStore(player.subscribe, player.epoch);
 		const bind = useRef<(() => void) | undefined>(undefined);
 		useLayoutEffect(() => {
-			if (!person || !port || !allowed) return;
-			let close: (() => void) | undefined;
+			const prior = binding;
+			if (!person || !port || !allowed || !guard) {
+				binding = undefined;
+				prior?.close?.();
+				return;
+			}
+			if (prior && (prior.person !== person || prior.guard !== guard || prior.port !== port || !player.online))
+				prior.close?.();
+			const current = { person, port, guard, close: player.pairedWith(person) ? prior?.close : undefined };
+			binding = current;
+
 			bind.current = () => {
 				if (!player.pairedWith(person))
-					close = player.bindPort(person, (permission) => port.driver(key, permission));
+					current.close = player.bindPort(person, (permission) => port.driver(key, permission));
 			};
 			return () => {
 				bind.current = undefined;
-				close?.();
+				const close = () => {
+					if (binding !== current) return;
+					binding = undefined;
+					current.close?.();
+				};
+				queueMicrotask(close);
 			};
-		}, [person, port, allowed]);
+		}, [person, port, allowed, guard]);
 		useLayoutEffect(() => {
 			if (epoch !== player.epoch()) return;
 			player.transport(connected);
@@ -98,7 +114,7 @@ export default defineFacet((host, self) => {
 		useLayoutEffect(() => {
 			player.speech.activity(value);
 		}, [value]);
-		useLayoutEffect(() => () => player.speech.activity(undefined), []);
+
 		return null;
 	});
 	function end() {
@@ -119,6 +135,7 @@ export default defineFacet((host, self) => {
 				window.removeEventListener("focus", player.lifecycle);
 				window.removeEventListener("pageshow", player.lifecycle);
 				document.removeEventListener("visibilitychange", player.lifecycle);
+				player.speech.activity(undefined);
 				end();
 			},
 		);

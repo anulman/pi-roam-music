@@ -97,6 +97,24 @@ export function CommandControls(props: Props) {
 	return <Scope key={JSON.stringify([props.person, props.session, props.conversation, props.library])} {...props} />;
 }
 type Confirmed = Receipt & { guard: string };
+type Claim = {
+	person: string;
+	session: SessionId;
+	conversation: ConversationKey;
+	generation: number;
+	epoch: number;
+	binding: Binding;
+	active: object;
+	guard: string;
+	last: { current: string };
+};
+const parked = new WeakMap<Player, Claim>();
+const remounting = new WeakSet<Player>();
+export function remount(player: Player) {
+	remounting.add(player);
+	queueMicrotask(() => remounting.delete(player));
+}
+
 function Scope(props: Props) {
 	const { player, person, library, conversation, session } = props;
 	const epoch = useSyncExternalStore(player.subscribe, player.epoch);
@@ -119,7 +137,7 @@ function Scope(props: Props) {
 		});
 		return () => {
 			remove();
-			drop();
+			queueMicrotask(drop);
 		};
 	}, [local, drop, person, library, conversation, session]);
 	return props.connected ? <Pair key={epoch} {...props} epoch={epoch} remembered={remembered} /> : null;
@@ -152,6 +170,7 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 		data?.revoked || (!!data && (!guard || (!!remembered.current && remembered.current.guard !== guard)));
 	const { overlap } = useAction(active);
 	const attempted = useRef(false);
+	const transfer = useRef<Claim | undefined>(undefined);
 	const last = useRef("");
 	const connected = useRef(false);
 	const release = useCallback(() => {
@@ -162,6 +181,52 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 		setBinding(undefined);
 	}, [revokeAccess, remembered]);
 	const eligible = matches(saved, props);
+	useLayoutEffect(() => {
+		const prior = parked.get(player);
+		if (
+			!prior ||
+			!remounting.has(player) ||
+			prior.person !== person ||
+			prior.session !== session ||
+			prior.conversation !== conversation ||
+			prior.epoch !== epoch ||
+			player.generation !== prior.generation ||
+			!slot.free()
+		)
+			return;
+		const binding = prior.binding;
+		if (
+			binding.intent !== "once" &&
+			(!eligible || local.read()?.id !== binding.receipt.id || local.read()?.browser !== binding.receipt.browser)
+		)
+			return;
+		parked.delete(player);
+		queueMicrotask(() => {
+			if (transfer.current === prior) revokeAccess();
+		});
+		attempted.current = true;
+		transfer.current = prior;
+		last.current = prior.last.current;
+		connected.current = true;
+		setBinding(binding);
+	}, [person, session, conversation, player, epoch, eligible, local, revokeAccess]);
+	const settled = useRef<Claim | undefined>(undefined);
+	useLayoutEffect(() => {
+		settled.current =
+			paired && active && guard && binding && !revoked
+				? {
+						person,
+						session,
+						conversation,
+						generation: player.generation,
+						epoch,
+						binding,
+						active,
+						guard,
+						last,
+					}
+				: undefined;
+	});
 	const devices = useSyncExternalStore(player.subscribe, player.devices);
 	useLayoutEffect(() => {
 		if (!devices || !binding || !paired || !active || revoked) return;
@@ -193,10 +258,27 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 		if (!tab) return;
 		slot.acquire(tab, release);
 		return () => {
-			if (connected.current && !remembered.current) revokeAccess();
+			const claim = settled.current;
+			if (
+				connected.current &&
+				claim &&
+				claim.binding.tab === tab &&
+				epoch === player.epoch() &&
+				player.online &&
+				host.usableRegistry(PageConnection)?.value === "connected" &&
+				slot.owns(tab)
+			) {
+				remembered.current = undefined;
+				parked.set(player, claim);
+				queueMicrotask(() => {
+					if (parked.get(player) !== claim) return;
+					parked.delete(player);
+					revokeAccess();
+				});
+			} else if (connected.current && !remembered.current) revokeAccess();
 			slot.release(tab);
 		};
-	}, [tab, release, revokeAccess, remembered]);
+	}, [tab, release, revokeAccess, remembered, epoch, player, host]);
 	useLayoutEffect(() => {
 		if (!binding) return;
 		const { tab } = binding;
@@ -207,6 +289,19 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 			return;
 		}
 		if (!active || !guard || paired) return;
+		const prior = transfer.current;
+		if (prior) {
+			transfer.current = undefined;
+			if (active !== prior.active || guard !== prior.guard || binding !== prior.binding) {
+				slot.release(tab);
+				release();
+				return;
+			}
+			remembered.current = binding.intent !== "once" ? { ...binding.receipt, guard } : undefined;
+			player.confirmAccess(epoch, remembered);
+			setPaired(true);
+			return;
+		}
 		connected.current = true;
 		let live = true;
 		void overlap((ctx) => {
