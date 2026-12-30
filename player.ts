@@ -472,8 +472,10 @@ export class Player {
 			}
 			case "resume": {
 				const phase = this.phase;
-				const reason = phase === "error" ? this.#active?.reason : undefined;
-				const failed = reason === "stream" || reason === "hidden-denied";
+				const reason = this.#active?.reason;
+				const failed =
+					phase === "error" &&
+					(reason === "stream" || reason === "hidden-denied" || this.#driver?.snapshot().phase === "idle");
 				if (!this.track || (phase !== "talking" && phase !== "paused" && !failed)) return unavailable;
 				if (!this.#start(authorized)) return unavailable;
 				break;
