@@ -23,7 +23,7 @@ function label(action: JukeProposal) {
 			return `Seek to ${(action.pos ?? 0) / 1000} seconds`;
 	}
 }
-function Controls({ from, to, card }: { card: string } & Route) {
+function Controls({ from, to, card, idle }: { card: string; idle?: boolean } & Route) {
 	const session = useWorkspace(to, ["info"]);
 	const held = useHeld(JukeDecision, { from, to, card }, ["action", "allowed", "revision", "epoch"]);
 	const ref = held.kind === "ready" ? held.held.plain : undefined;
@@ -56,9 +56,11 @@ function Controls({ from, to, card }: { card: string } & Route) {
 	};
 	return (
 		<section aria-label="Session jukebox controls" data-jukebox-remote="">
-			<strong>
-				Jukebox · {target.name} ({to.slice(-6)})
-			</strong>
+			{card && (
+				<strong>
+					Jukebox · {target.name} ({to.slice(-6)})
+				</strong>
+			)}
 			{data.action ? (
 				<>
 					<button type="button" disabled={pending} onClick={(e) => send(e, data.action)}>
@@ -69,18 +71,20 @@ function Controls({ from, to, card }: { card: string } & Route) {
 					</button>
 				</>
 			) : (
-				(["previous", "next", "stop", "reset"] as const).map((op) => (
-					<button type="button" key={op} disabled={pending} onClick={(e) => send(e, { op })}>
-						{label({ op })}
-					</button>
-				))
+				(["previous", "next", "stop", "reset"] as const)
+					.filter((op) => op !== "reset" || idle)
+					.map((op) => (
+						<button type="button" key={op} disabled={pending} onClick={(e) => send(e, { op })}>
+							{label({ op })}
+						</button>
+					))
 			)}
 			<output>{note}</output>
 		</section>
 	);
 }
-export function RemoteControls({ from, to }: Route) {
-	return <Controls key={`${from}:${to}`} from={from} to={to} card="" />;
+export function RemoteControls({ from, to, idle }: Route & { idle: boolean }) {
+	return <Controls key={`${from}:${to}`} from={from} to={to} idle={idle} card="" />;
 }
 export function installJukeboxCard(self: FacetSelf) {
 	function Item({ call }: { call: ItemCall }) {

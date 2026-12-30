@@ -1,6 +1,6 @@
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { PageConnection, useAction, useHeld, useRegistry, useWorkspace } from "@earendil-works/pi-roam/v1/web";
-import { type ReactNode, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Jukebox, type JukeView } from "./commands/jukebox.ts";
 import { RemoteControls } from "./commands/jukebox-action.tsx";
 import { type Action, command, type Listening, occurrence } from "./jukebox-client.ts";
@@ -146,8 +146,11 @@ function OtherSession({ active, ...props }: Panel & { active: SessionId }) {
 	const { player, session } = props;
 	const a = useWorkspace(active, ["info"]);
 	const b = useWorkspace(session, ["info"]);
-	const listening = a.kind === "ready" ? `${a.held.data.info.name} (${active.slice(-6)})` : "listening session";
-	const current = b.kind === "ready" ? `${b.held.data.info.name} (${session.slice(-6)})` : "this session";
+	const source = a.kind === "ready" ? a.held.data.info.name.trim() : "";
+	const destination = b.kind === "ready" ? b.held.data.info.name.trim() : "";
+	const collision = source.toLowerCase() === destination.toLowerCase();
+	const listening = (source || "listening session") + (collision ? ` (${active.slice(-6)})` : "");
+	const current = (destination || "this session") + (collision ? ` (${session.slice(-6)})` : "");
 	const pairs = player.pairs(session);
 	const viewing = pairs.viewedFrom === player.listener?.output.tab;
 	const target = viewing ? session : active;
@@ -170,8 +173,8 @@ function OtherSession({ active, ...props }: Panel & { active: SessionId }) {
 				{...props}
 				session={target}
 				remote={viewing ? undefined : session}
-				pauseLabel={`Pause ${listening} here`}
-				stopLabel={viewing ? `Stop for everyone in ${current}` : undefined}
+				listening={listening}
+				viewing={viewing ? current : undefined}
 			/>
 		</>
 	);
@@ -182,9 +185,9 @@ function QueuePanel({
 	person,
 	children,
 	remote,
-	pauseLabel,
-	stopLabel,
-}: Panel & { remote?: SessionId; pauseLabel?: string; stopLabel?: string }) {
+	listening,
+	viewing,
+}: Panel & { remote?: SessionId; listening?: string; viewing?: string }) {
 	const pairs = player.pairs(session);
 	const showPersonal = (visible: boolean) => {
 		pairs.privateView = visible;
@@ -197,17 +200,16 @@ function QueuePanel({
 	const [search, setSearch] = useState("");
 	const listener = player.listener;
 	const here = listener?.session === session;
-	const pause =
-		listener &&
-		(pauseLabel && !here ? (
-			<button type="button" className={styles.otherPause} onClick={() => player.leave(listener)}>
-				{pauseLabel}
-			</button>
-		) : (
-			<Control icon="pause" onClick={() => player.leave(listener)}>
-				{pauseLabel ?? "Pause here"}
-			</Control>
-		));
+	const switchHint = useId();
+	const localPicker = useRef<HTMLSelectElement>(null);
+	useLayoutEffect(() => {
+		if (picker) localPicker.current?.focus();
+	}, [picker]);
+	const pause = here ? (
+		<Control icon="pause" onClick={() => player.leave(listener)}>
+			{listening ? `Pause ${listening} here` : "Pause here"}
+		</Control>
+	) : null;
 	if (!view || !box || delta === undefined)
 		return (
 			<section>
@@ -223,7 +225,7 @@ function QueuePanel({
 						Retry session connection
 					</button>
 				)}
-				{failed ? "Jukebox unavailable." : listener ? "Buffering…" : "Connecting jukebox…"}
+				{failed ? "Jukebox unavailable." : here ? "Buffering…" : "Connecting jukebox…"}
 				{pause}
 			</section>
 		);
@@ -249,6 +251,15 @@ function QueuePanel({
 		const result = await run((ctx) => box.act(command(view, action), ctx));
 		setNotice(result.kind === "done" && result.value ? "" : "Session changed. Check the queue.");
 	};
+	const controls = remote ? (
+		<RemoteControls from={remote} to={session} idle={!view.joined} />
+	) : (
+		manage && (
+			<button className={styles.stopAll} type="button" disabled={pending} onClick={() => void send({ op: "stop" })}>
+				{viewing ? `Stop for everyone in ${viewing}` : "Stop for everyone"}
+			</button>
+		)
+	);
 	const share = (op: "replace" | "append") => {
 		if (player.queue.entries !== entries || !player.belongsTo(person)) return;
 		pairs.retain(queue);
@@ -300,23 +311,7 @@ function QueuePanel({
 						pending={pending}
 						send={send}
 					/>
-					<div className={styles.transport} data-other={(!!listener && !here) || undefined}>
-						<label className={styles.speed} title="Session speed">
-							<select
-								aria-label="Session speed"
-								value={view.rate}
-								disabled={!manage || pending}
-								onChange={(e) => void send({ op: "rate", rate: Number(e.currentTarget.value) })}
-							>
-								{Array.from(new Set([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, view.rate]))
-									.sort((a, b) => a - b)
-									.map((rate) => (
-										<option key={rate} value={rate}>
-											{rate}×
-										</option>
-									))}
-							</select>
-						</label>
+					<div className={styles.transport}>
 						{manage && (
 							<Control
 								icon="previous"
@@ -326,20 +321,24 @@ function QueuePanel({
 								Previous
 							</Control>
 						)}
-						{here && pause}
-						{!listener && (
+						{pause ?? (
 							<Control
 								icon="play"
+								aria-describedby={viewing ? switchHint : undefined}
 								disabled={
 									pending || !paired || !player.playable(paired) || !player.available || !player.hasOutput
 								}
 								onClick={(e) => {
 									if (!e.nativeEvent.isTrusted || !player.belongsTo(person)) return;
 									void player.devices()?.prepare(e.nativeEvent);
-									if (!player.join(session, view)) setNotice("Output not ready.");
+									setNotice("");
+									if (player.join(session, view, listener)) return;
+									if (row.duration > 0 && view.pos >= row.duration)
+										setNotice("This track ended. Reset or choose another track.");
+									else if (!player.jukeboxError) setNotice("Check the track and output, then tap Play again.");
 								}}
 							>
-								Play here
+								{viewing ? `Play ${viewing} here` : "Play here"}
 							</Control>
 						)}
 						{manage && (
@@ -357,25 +356,31 @@ function QueuePanel({
 							</Control>
 						)}
 					</div>
-					{manage && (
-						<button
-							className={styles.stopAll}
-							type="button"
-							disabled={pending}
-							onClick={() => void send({ op: "stop" })}
-						>
-							{stopLabel ?? "Stop for everyone"}
-						</button>
-					)}
-					{!here && pause}
-					{remote && <RemoteControls from={remote} to={session} />}
-					{!paired && (
-						<small>
-							{library
-								? "Pair this track below to listen here."
-								: "Connect your library in Music settings to listen here."}
+					{viewing && (
+						<small className={styles.hint} id={switchHint}>
+							Playing here pauses {listening} on this device.
 						</small>
 					)}
+					{view.joined > 0 && controls}
+					{!here &&
+						!paired &&
+						(local.length ? (
+							<button
+								type="button"
+								className={styles.pair}
+								onClick={() => {
+									if (picking === row) localPicker.current?.focus();
+									else {
+										setPicker(occurrence(row));
+										setSearch("");
+									}
+								}}
+							>
+								Pair to play
+							</button>
+						) : (
+							<small>Connect your library in Music settings to listen here.</small>
+						))}
 					<section className={styles.queue}>
 						<h3>Queue ({queue.length})</h3>
 						{queue.map((track, i) => {
@@ -426,6 +431,7 @@ function QueuePanel({
 													/>
 												)}
 												<select
+													ref={localPicker}
 													aria-label={`Local track ${i + 1}`}
 													disabled={here && i === index}
 													value={selected < 0 ? "" : selected}
@@ -463,6 +469,13 @@ function QueuePanel({
 							</button>
 						)}
 					</section>
+					{controls && !view.joined && (
+						<details>
+							<summary>Session options</summary>
+							<small>Stop also prevents disconnected listeners from rejoining automatically.</small>
+							{controls}
+						</details>
+					)}
 				</>
 			)}
 			{!row && (
