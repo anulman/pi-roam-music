@@ -19,6 +19,7 @@ import { remembered } from "../plugin.ts";
 import { untrustedAudio } from "../test/untrusted-audio.mjs";
 import { browserReply, Grant } from "./access.ts";
 import { AccessOffer, AccessSender, MusicPermissions, MusicReceiver, MusicSender } from "./contract.ts";
+import { Jukebox } from "./jukebox.ts";
 import { channels } from "./queue.ts";
 import { pairingSlot } from "./slot.ts";
 
@@ -200,6 +201,7 @@ test("a real Roam worker dispatches a scripted personal command", { timeout: 600
 			workspace: pi,
 			by,
 			script: [
+				callAnswer("music_jukebox", { action: { op: "restrict-viewers" } }),
 				callAnswer("music_access", {}),
 				callAnswer("speech_music", { cmd: "pause" }),
 				callAnswer("codemode", {
@@ -226,13 +228,20 @@ test("a real Roam worker dispatches a scripted personal command", { timeout: 600
 		ctx,
 	);
 	const browser = await server.client(by, ctx);
+	await assert.rejects(
+		browser.root((c) => c.get(Jukebox, { session, tab: crypto.randomUUID() }), ctx),
+		{ code: "forbidden" },
+	);
 	await browser.root(async (c) => {
 		const prompt = await c.get(AccessOffer, { session, conversation: "1", tab: crypto.randomUUID() });
 		const receiver = await c.get(MusicReceiver, { session, conversation: "1", tab: crypto.randomUUID() });
 		assert.equal(await receiver.enable({}, c), true);
 		await server.host.root(
 			async (c) =>
-				(await c.get(SessionControl, { session })).send({ text: "Pause", author: by, requestId: "test" }, c),
+				(await c.get(SessionControl, { session })).send(
+					{ text: "Limit viewers to listening and pause here", author: by, requestId: "test" },
+					c,
+				),
 			ctx,
 		);
 		for (let i = 0; i < 120 && !receiver.pending.value; i++) await new Promise((r) => setTimeout(r, 50));

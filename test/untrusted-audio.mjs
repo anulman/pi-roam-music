@@ -16,5 +16,8 @@ writeFileSync(
 );
 writeFileSync(
 	join(untrustedAudio, "server.ts"),
-	`import {defineFacet} from "@earendil-works/pi-roam/v1"; export default defineFacet(() => {});`,
+	`import {defineFacet, plugin} from "@earendil-works/pi-roam/v1";
+	export default defineFacet((host) => {
+		host.serve(plugin("anulman.audio").registry("queues", {version:1}), {compose: () => ({ sessions: () => undefined })});
+	});`,
 );

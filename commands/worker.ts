@@ -1,6 +1,6 @@
-import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
+import { contribute, defineFacet, obj, opt, SessionId } from "@earendil-works/pi-roam/v1";
 import { conversationKey, inputAuthor } from "@earendil-works/pi-roam/v1/harness";
-import { chord, defineExtension } from "@earendil-works/pi-roam/v1/worker";
+import { type ConversationId, chord, defineExtension, type Tx, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool, HarnessPlugins } from "@earendil-works/pi-roam/v1/worker/harness";
 import { music } from "../plugin.ts";
 import {
@@ -14,6 +14,14 @@ import {
 	Search,
 	SearchResult,
 } from "./contract.ts";
+import { isPolicy, JUKE_TOOL, JukeProposal, JukeRequest } from "./jukebox.ts";
+
+async function requester(tx: Tx, conversationId: ConversationId) {
+	for (const row of (await tx.scanEntries({ conversationId }, 32)).items) {
+		const sender = inputAuthor(row);
+		if (sender) return sender.kind === "person" ? sender.person : undefined;
+	}
+}
 
 export default defineFacet((host) => {
 	contribute(host, music.id("controls"), (self) => {
@@ -29,12 +37,7 @@ export default defineFacet((host) => {
 				"For the current person's music request, show an inline permission card if needed. Only their tap can grant access. Never plays music or returns library details. Wait for confirmation before using Music. Do not retry automatically.",
 			execute: async (_args, api, context) => {
 				const conversationId = api.conversationId;
-				const author = await api.commit(async (tx) => {
-					for (const row of (await tx.scanEntries({ conversationId }, 32)).items) {
-						const sender = inputAuthor(row);
-						if (sender) return sender.kind === "person" ? sender.person : undefined;
-					}
-				}, context);
+				const author = await api.commit((tx) => requester(tx, api.conversationId), context);
 				if (!author)
 					return { output: [{ type: "text", text: "Only the current person can request music access." }] };
 				const conversation = conversationKey(conversationId);
@@ -49,6 +52,38 @@ export default defineFacet((host) => {
 							text: "Music access card requested. Wait for the person to confirm before continuing.",
 						},
 					],
+					details: { card },
+				};
+			},
+		});
+		const current = self.registry(WorkerRuntime).value.session;
+		const jukeboxParameters = obj({ to: opt(SessionId), action: JukeProposal });
+		const jukebox = defineTool<typeof jukeboxParameters, Record<string, string>>({
+			name: JUKE_TOOL,
+			parameters: jukeboxParameters,
+			direct: true,
+			callers: ["model"],
+			scope: "main",
+			replay: "unsafe",
+			executionMode: "sequential",
+			description:
+				"Only on explicit request: ask the current person to approve one shared session jukebox action. Defaults to this session. Use to only for an explicitly named target session. For seek give pos in milliseconds. For speed give rate 0.5–2. Only a current session administrator may confirm allow-viewers or restrict-viewers here. Never use for private playback. Not executed until approved; do not retry.",
+			execute: async ({ to = current, action }, api, context) => {
+				if (isPolicy(action) && to !== current)
+					return { output: [{ type: "text", text: "Request viewer management in the target session itself." }] };
+				const person = await api.commit((tx) => requester(tx, api.conversationId), context);
+				if (
+					!person ||
+					(action.op === "rate" && action.rate === undefined) ||
+					(action.op === "seek" && action.pos === undefined)
+				)
+					return { output: [{ type: "text", text: "Need a current person and a complete action." }] };
+				const card = await chord(
+					async (ctx) => (await ctx.get(JukeRequest, { to, person })).request({ action }, ctx),
+					context,
+				);
+				return {
+					output: [{ type: "text", text: "Requested confirmation. No action taken. Do not retry." }],
 					details: { card },
 				};
 			},
@@ -68,19 +103,16 @@ export default defineFacet((host) => {
 					async (ctx) => (await ctx.get(MusicSender, { conversation })).dispatch(command, ctx),
 					context,
 				);
-				return {
-					output: [
-						{
-							type: "text",
-							text:
-								accepted === null
-									? "No response from the player. The command may have run. Do not retry."
-									: accepted
-										? "Player accepted the command. Do not announce success or ask about playback."
-										: "Command not accepted. Check the player and chat access. Do not retry.",
-						},
-					],
-				};
+				const result =
+					accepted === null
+						? "No response from the player. The command may have run."
+						: "Command not accepted. Check the player and chat access.";
+				const hint =
+					command.cmd === "pause" ? " For a session jukebox, use Pause here on the listening device." : "";
+				const text = accepted
+					? "Player accepted the command. Do not announce success or ask about playback."
+					: `${result}${hint} Do not retry.`;
+				return { output: [{ type: "text", text }] };
 			},
 		});
 		const browse = defineTool({
@@ -120,7 +152,7 @@ export default defineFacet((host) => {
 			},
 		});
 		self.contribute(HarnessPlugins, [
-			defineExtension({ name: music.id("player"), tools: [tool, access] }),
+			defineExtension({ name: music.id("player"), tools: [tool, access, jukebox] }),
 			defineExtension({
 				name: music.id("catalog"),
 				namespace: {

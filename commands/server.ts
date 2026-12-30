@@ -27,6 +27,7 @@ import { music, remembered } from "../plugin.ts";
 import { Grant } from "./access.ts";
 import { libraryId } from "./consent.ts";
 import { AccessOffer, AccessSender, MusicPermissions, MusicReceiver, MusicSender, type Saved } from "./contract.ts";
+import { serveJukebox } from "./jukebox-server.ts";
 import { offers } from "./offers.ts";
 import { channels, personal } from "./queue.ts";
 
@@ -44,6 +45,7 @@ class Ledger {
 	readonly active = new Map<string, () => void>();
 	constructor(dataDir: string) {
 		this.db = new DatabaseSync(join(dataDir, "server", "anulman.music-grants.sqlite"));
+		this.db.exec("CREATE TABLE IF NOT EXISTS restrict_viewers(session TEXT PRIMARY KEY) STRICT");
 		this.db.exec(`CREATE TABLE IF NOT EXISTS grants(
    id TEXT PRIMARY KEY, owner TEXT NOT NULL, session TEXT NOT NULL, scope TEXT NOT NULL,
    requests INTEGER NOT NULL, tracks INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0
@@ -60,7 +62,14 @@ class Ledger {
 			.all(digest(person));
 		for (const row of rows) this.active.get(String(row.id))?.();
 	}
+	viewers(session: string, allow?: boolean) {
+		const id = digest(session);
+		if (allow === false) this.db.prepare("INSERT OR IGNORE INTO restrict_viewers VALUES(?)").run(id);
+		if (allow === true) this.db.prepare("DELETE FROM restrict_viewers WHERE session=?").run(id);
+		return !this.db.prepare("SELECT 1 FROM restrict_viewers WHERE session=?").get(id);
+	}
 	removed(session: string) {
+		this.viewers(session, true);
 		const rows = this.db
 			.prepare("UPDATE grants SET revoked=1 WHERE session=? AND revoked=0 RETURNING id")
 			.all(digest(session));
@@ -125,9 +134,14 @@ export default defineFacet((host, self) => {
 	);
 	const players = channels();
 	let ledger: Ledger | undefined;
+	const retire = serveJukebox(host, self, (id, allow) => {
+		if (!ledger) throw new Error("Jukebox policy unavailable");
+		return ledger.viewers(id, allow);
+	});
 	self.contribute(SessionRemoved, async (session) => {
 		if (!ledger) throw new Error("Music permissions temporarily unavailable");
 		ledger.removed(session);
+		retire(session);
 	});
 	contribute(host, music.id("permissions-watch"), (watch) => {
 		const runtime = watch.registry(ServerRuntime);

@@ -1,0 +1,305 @@
+import {
+	type AdmitSelf,
+	allow,
+	bool,
+	CallerKey,
+	callerKeyOf,
+	constant,
+	deny,
+	type FacetHost,
+	type FacetSelf,
+	forbidden,
+	obj,
+	type PersonId,
+	type PiRoamPrincipal,
+	SessionId,
+	str,
+} from "@earendil-works/pi-roam/v1";
+import { callerKey, Gives, SessionAccess } from "@earendil-works/pi-roam/v1/server";
+
+import { music } from "../plugin.ts";
+import { isPolicy, Jukebox, JukeDecision, type JukeProposal, JukeRequest } from "./jukebox.ts";
+import { connect, Route } from "./session-output.ts";
+import { SessionQueue } from "./session-queue.ts";
+
+const now = () => Math.floor(performance.now());
+const Membership = music.local("jukebox-membership", {
+	version: 1,
+	params: { session: SessionId, caller: CallerKey },
+	members: { rights: obj({ read: bool(), admin: bool(), participant: bool(), guard: str(), authority: str() }) },
+});
+
+class Room {
+	readonly queue: SessionQueue;
+	readonly listeners = new Set<() => void>();
+	timer?: ReturnType<typeof setTimeout>;
+	constructor(queue: SessionQueue) {
+		this.queue = queue;
+	}
+	notify() {
+		clearTimeout(this.timer);
+		for (const update of this.listeners) update();
+		const delay = this.queue.audio.delay(now());
+		if (delay !== undefined)
+			this.timer = setTimeout(() => {
+				this.queue.audio.advance(now());
+				this.notify();
+			}, delay);
+	}
+	run(change: (t: number) => boolean) {
+		const t = now();
+		const tick = this.queue.audio.advance(t);
+		const ok = change(t);
+		if (ok || tick) this.notify();
+		return ok;
+	}
+}
+
+type Offer = {
+	from: SessionId;
+	to: SessionId;
+	person: PersonId;
+	action: JukeProposal;
+	revision: number;
+	epoch: number;
+	source: string;
+	target: string;
+	until: number;
+};
+export function serveJukebox(
+	host: FacetHost<PiRoamPrincipal>,
+	self: FacetSelf,
+	policy: (id: SessionId, allow?: boolean) => boolean,
+) {
+	const rooms = new Map<SessionId, Room>();
+	const offers = new Map<string, Offer>();
+	const route = connect(host, self, () => {
+		for (const id of rooms.keys()) retire(id);
+		offers.clear();
+	});
+	function room(session: SessionId) {
+		let box = rooms.get(session);
+		if (!box) {
+			const audio = route();
+			if (!audio) throw forbidden("Session audio unavailable");
+			box = new Room(new SessionQueue(session, audio, policy(session)));
+			rooms.set(session, box);
+		}
+		return box;
+	}
+	const expire = (session: SessionId) => {
+		for (const [id, p] of offers) if (p.from === session || p.to === session) offers.delete(id);
+	};
+	const retire = (session: SessionId) => {
+		expire(session);
+		clearTimeout(rooms.get(session)?.timer);
+		rooms.get(session)?.queue.audio.dispose();
+		rooms.delete(session);
+	};
+	host.serve(
+		Membership,
+		({ session, caller }, live) => {
+			const access = live.get(SessionAccess, { session, callerKey: caller }).answer;
+			const place = live.get(Gives, { workspace: session, callerKey: caller }).answers;
+			const guard = live.writable(crypto.randomUUID());
+			const authority = live.writable(crypto.randomUUID());
+			let agent: string | undefined;
+			let wasAdmin = false;
+			live.on(place, ({ value }) => {
+				const admin = !!value[session]?.ticks.includes("share");
+				if (admin !== wasAdmin) authority.set(crypto.randomUUID());
+				wasAdmin = admin;
+			});
+			live.on(access, ({ value }) => {
+				const current = value?.ticks.includes("read") ? value.agentThing : undefined;
+				if (agent !== current) {
+					agent = current;
+					guard.set(crypto.randomUUID());
+				}
+				authority.set(crypto.randomUUID());
+			});
+			return {
+				rights: live.derive([access, place, guard, authority], ([a, g, guard, authority]) => {
+					const ticks = Object.hasOwn(g, session) ? g[session]?.ticks : undefined;
+					const read = !!ticks && !!a?.ticks.includes("read");
+					const admin = read && !!ticks?.includes("share");
+					return { read, admin, participant: admin || (read && !!a?.ticks.includes("send")), guard, authority };
+				}),
+			};
+		},
+		{ linger: 65000 },
+	);
+	function admit({ session }: { session: SessionId }, who: PiRoamPrincipal, live: AdmitSelf) {
+		if (who.kind !== "person") return constant(deny("Session members only"));
+		const rights = live.get(Membership, { session, caller: callerKey(who) }).rights;
+		return live.derive([rights, live.get(Route, {}).active], ([r, active]) =>
+			r.read && active ? allow({}) : deny("Session members only"),
+		);
+	}
+	host.serve(
+		Jukebox,
+		({ session }, who, _, live) => {
+			const box = room(session),
+				queue = box.queue;
+			const rights = live.get(Membership, { session, caller: callerKey(who) }).rights;
+			const page = queue.audio.open();
+			const pulse = live.writable(0);
+
+			live.open(
+				async (ctx) => {
+					const update = () => {
+						if (!ctx.abortSignal?.aborted) pulse.set(pulse.value + 1);
+					};
+					box.listeners.add(update);
+					return update;
+				},
+				(update) => {
+					box.listeners.delete(update);
+					box.run((t) => {
+						queue.audio.close(page, t);
+						return true;
+					});
+				},
+			);
+			const current = () => {
+				const r = rights.value;
+				return { guard: r.guard, admin: r.admin, manage: r.read && (r.participant || queue.allowViewers) };
+			};
+			return {
+				view: live.derive([pulse, rights], () => queue.view(page, current())),
+				time: async () => now(),
+				act: async (command) => rights.value.read && box.run((t) => queue.act(page, command, t, current())),
+			};
+		},
+		{ admit },
+	);
+	host.serve(
+		JukeRequest,
+		({ to, person }, _, { from }, live) => {
+			const caller = callerKeyOf({ kind: "person", person });
+			const source = live.get(Membership, { session: from, caller }).rights;
+			const target = live.get(Membership, { session: to, caller }).rights;
+			return {
+				request: async ({ action }) => {
+					const id = crypto.randomUUID();
+					if (!source.value.read || !target.value.read || !route()) return id;
+					if (isPolicy(action) && (from !== to || !target.value.admin)) return id;
+					const queue = room(to).queue;
+					if (
+						!(source.value.participant || room(from).queue.allowViewers) ||
+						!(target.value.participant || queue.allowViewers)
+					)
+						return id;
+					const t = now();
+					for (const [key, p] of offers) if (p.until <= t) offers.delete(key);
+					if (offers.size < 512)
+						offers.set(id, {
+							from,
+							to,
+							person,
+							action,
+							revision: queue.revision,
+							epoch: queue.audio.epoch,
+							source: source.value.authority,
+							target: target.value.authority,
+							until: t + 60_000,
+						});
+					return id;
+				},
+			};
+		},
+		{
+			admit: (_, who) =>
+				constant(who.kind === "worker" ? allow({ from: who.session }) : deny("Session workers only")),
+		},
+	);
+	host.serve(
+		JukeDecision,
+		({ from, to, card }, who, _, live) => {
+			if (who.kind !== "person") throw forbidden("Session members only");
+			const caller = callerKey(who);
+			const source = live.get(Membership, { session: from, caller }).rights;
+			const target = live.get(Membership, { session: to, caller }).rights;
+			const a = room(from),
+				b = room(to),
+				queue = b.queue;
+			const pulse = live.writable(0);
+
+			const permitted = () =>
+				source.value.read &&
+				target.value.read &&
+				(source.value.participant || a.queue.allowViewers) &&
+				(target.value.participant || queue.allowViewers);
+			const pending = () => {
+				const p = offers.get(card);
+				if (!p || p.from !== from || p.to !== to || p.person !== who.person) return;
+				if (
+					!permitted() ||
+					p.source !== source.value.authority ||
+					p.target !== target.value.authority ||
+					(isPolicy(p.action)
+						? from !== to || !target.value.admin
+						: p.revision !== queue.revision || p.epoch !== queue.audio.epoch) ||
+					p.until <= now()
+				) {
+					offers.delete(card);
+					return;
+				}
+				return p;
+			};
+			live.open(
+				async (ctx) => {
+					const update = () => {
+						if (!ctx.abortSignal?.aborted) pulse.set(pulse.value + 1);
+					};
+					a.listeners.add(update);
+					b.listeners.add(update);
+					return update;
+				},
+				(update) => {
+					a.listeners.delete(update);
+					b.listeners.delete(update);
+				},
+			);
+			const can = live.derive([pulse, source, target], () => permitted());
+			return {
+				allowed: can,
+				action: live.derive([pulse, source, target], () => pending()?.action ?? null),
+				revision: live.derive([pulse], () => queue.revision),
+				epoch: live.derive([pulse], () => queue.audio.epoch),
+				answer: async ({ approve }) =>
+					b.run((t) => {
+						const p = pending();
+						if (!p) return false;
+						offers.delete(card);
+						if (!approve) return true;
+						if (!isPolicy(p.action)) return queue.shared(p.action, t);
+						const allowViewers = p.action.op === "allow-viewers";
+						queue.allowViewers = policy(to, allowViewers);
+						queue.revision++;
+						expire(to);
+						return queue.allowViewers === allowViewers;
+					}),
+				direct: async ({ action, revision, epoch }) =>
+					!card &&
+					permitted() &&
+					b.run((t) => queue.revision === revision && queue.audio.epoch === epoch && queue.shared(action, t)),
+			};
+		},
+		{
+			admit: ({ from, to }, who, live) => {
+				if (who.kind !== "person") return constant(deny("Session members only"));
+				const caller = callerKey(who);
+				return live.derive(
+					[
+						live.get(Membership, { session: from, caller }).rights,
+						live.get(Membership, { session: to, caller }).rights,
+						live.get(Route, {}).active,
+					],
+					([a, b, active]) => (a.read && b.read && active ? allow({}) : deny("Session members only")),
+				);
+			},
+		},
+	);
+	return retire;
+}
