@@ -172,3 +172,71 @@ test("reload marker follows only the same saved cue, not another occurrence or a
 	q.invalidate();
 	assert.equal(journal.resume(q), undefined);
 });
+
+test("seek storms keep every UI update but save leading, trailing and boundary positions", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let now = 0;
+	t.mock.method(performance, "now", () => now);
+	const tick = async (ms: number) => {
+		now += ms;
+		t.mock.timers.tick(ms);
+		await new Promise((resolve) => setImmediate(resolve));
+	};
+	const p = new Player();
+	const out = bind(p);
+	const writes: SavedQueue[] = [];
+	p.connect("owner", { remembered: true, name: "fixture", tracks: ["A", "B", "C"].map(make) }, 0, {
+		initial: saved,
+		async write(record) {
+			writes.push(record);
+			return true;
+		},
+	});
+	p.play();
+	const positions = () => writes.map((r) => r.seconds);
+	const seek = (at: number) => {
+		assert(p.seek(at, p.seekToken));
+		out.dispatchEvent(new Event("seeked"));
+		assert.equal(p.position, at);
+	};
+	let changes = 0;
+	p.subscribe(() => changes++);
+	for (let i = 0; i < 600; i++) {
+		seek(i % 2 ? 223 + Math.floor(i / 200) : 8);
+		await tick(5);
+	}
+	assert(changes >= 600);
+	assert.equal(out.commands.filter((c) => c.type === "seek").length, 600);
+	assert.deepEqual(positions(), [8, 223, 224, 225]);
+	seek(221);
+	await tick(999);
+	assert.deepEqual(positions(), [8, 223, 224, 225]);
+	await tick(1);
+	assert.deepEqual(positions(), [8, 223, 224, 225, 221]);
+	seek(45);
+	p.pause();
+	await tick(0);
+	assert.equal(writes.at(-1)?.seconds, 45);
+	seek(60);
+	seek(9);
+	await tick(1000);
+	assert.deepEqual(positions().slice(-2), [60, 9]);
+	seek(52);
+	p.select(1);
+	await tick(2000);
+	assert.equal(writes.at(-1)?.cue, 1);
+	assert.equal(writes.at(-1)?.seconds, 0);
+	seek(19);
+	seek(43);
+	p.lifecycle();
+	await tick(0);
+	assert.equal(writes.at(-1)?.seconds, 43);
+	seek(12);
+	seek(94);
+	p.disconnect();
+	await tick(0);
+	assert.equal(writes.at(-1)?.seconds, 94);
+	const count = writes.length;
+	await tick(3000);
+	assert.equal(writes.length, count);
+});

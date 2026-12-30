@@ -3,7 +3,7 @@ import type { Command, Reply } from "./commands/contract.ts";
 import type { JukeView } from "./commands/jukebox.ts";
 import { diag } from "./diagnostics.ts";
 import { discover, filterTracks } from "./discovery.ts";
-import type { Driver } from "./driver-contract.ts";
+import type { Driver, Snapshot } from "./driver-contract.ts";
 import { SpeechPolicy } from "./duck.ts";
 import { type Listening, Pairings, type ReturnCue, sameCue, selection, unchanged } from "./jukebox-client.ts";
 import { limit, selectedFiles, trackMime } from "./local.ts";
@@ -87,6 +87,7 @@ export class Player {
 		if (this.#offline === !connected) return;
 		this.#offline = !connected;
 		if (!connected) {
+			this.checkpoint();
 			this.#discardSwitch();
 			this.#epoch++;
 			this.#token++;
@@ -411,6 +412,7 @@ export class Player {
 		);
 		const end = () => {
 			if (this.#binding?.driver !== driver) return;
+			this.checkpoint();
 			this.#binding = undefined;
 			this.#reset(false);
 			grant.abort();
@@ -426,12 +428,9 @@ export class Player {
 		driver.signal.addEventListener("abort", end, { once: true, signal: grant.signal });
 		driver.addEventListener("change", this.#change, { signal: grant.signal });
 		driver.addEventListener(
-			"pause",
+			"seeked",
 			() => {
-				if (this.#active) {
-					this.queue.invalidate();
-					this.#notify();
-				}
+				if (this.#active) this.#journal?.progress(this.queue, this.#seconds);
 			},
 			{ signal: grant.signal },
 		);
@@ -439,6 +438,7 @@ export class Player {
 		this.#notify();
 		return end;
 	}
+	#lastPhase?: Snapshot["phase"];
 	#change = () => {
 		const snapshot = this.#driver?.snapshot();
 		const window = this.#window;
@@ -454,8 +454,10 @@ export class Player {
 			return;
 		}
 		if (window && snapshot) {
-			if (!snapshot.id) this.#reset(false);
-			else {
+			if (!snapshot.id) {
+				this.checkpoint();
+				this.#reset(false);
+			} else {
 				const moved = snapshot.id !== window.id;
 				if (moved) {
 					this.#formatError = "";
@@ -470,8 +472,12 @@ export class Player {
 				if (snapshot.phase === "playing") this.#talk = false;
 				const prior = this.#seconds;
 				this.#seconds = snapshot.phase === "ended" ? 0 : snapshot.position;
-				if (moved || snapshot.phase !== "playing" || Math.floor(prior / 5) !== Math.floor(this.#seconds / 5))
-					this.checkpoint();
+				const transition = this.#lastPhase !== snapshot.phase;
+				this.#lastPhase = snapshot.phase;
+				if (transition && snapshot.phase === "paused") this.queue.invalidate();
+				if (moved || transition) this.checkpoint();
+				else if (snapshot.phase !== "playing" || Math.floor(prior / 5) !== Math.floor(this.#seconds / 5))
+					this.#journal?.progress(this.queue, this.#seconds);
 			}
 		}
 		this.#notify();
@@ -582,6 +588,7 @@ export class Player {
 		this.#token++;
 		const window = this.#window;
 		this.#window = undefined;
+		this.#lastPhase = undefined;
 		const shared = this.#shared;
 		this.#shared = undefined;
 		const listener = this.listener;
@@ -865,8 +872,9 @@ export class Player {
 		if (this.listener) return this.leave(this.listener);
 		if (!this.track) return;
 		this.#talk = talk;
+		const revision = this.queue.revision;
 		this.#driver?.dispatch({ type: "pause" });
-		this.queue.invalidate();
+		if (this.queue.revision === revision) this.queue.invalidate();
 		this.checkpoint();
 		this.#notify();
 	}

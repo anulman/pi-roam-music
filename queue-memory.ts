@@ -65,7 +65,28 @@ export class QueueJournal {
 		this.#seconds = seconds;
 		this.#notify = notify;
 	}
+	#timer?: ReturnType<typeof setTimeout>;
+	#latest = 0;
+	#due = 0;
+	progress(queue: Queue, seconds: number) {
+		if (this.#failed) return;
+		if (this.#revision !== queue.revision) return this.checkpoint(queue, seconds);
+		this.#latest = seconds;
+		if (this.#timer !== undefined) return;
+		const delay = this.#due - performance.now();
+		const commit = () => {
+			this.#timer = undefined;
+			if (queue.revision !== this.#revision) return;
+			this.checkpoint(queue, this.#latest);
+			this.#due = performance.now() + 1000;
+		};
+		if (delay <= 0) commit();
+		else this.#timer = setTimeout(commit, delay);
+	}
 	checkpoint(queue: Queue, seconds: number, force = false) {
+		clearTimeout(this.#timer);
+		this.#timer = undefined;
+		this.#due = 0;
 		if (this.#failed) return;
 		const time = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
 		if (!force && queue.revision === this.#revision && time === this.#seconds) return;
