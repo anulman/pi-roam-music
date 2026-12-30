@@ -252,6 +252,19 @@ test("invalid and sensitive player responses never become tool metadata", () => 
 	assert.deepEqual(parseReply(find, "malformed"), { error: "invalid" });
 });
 
+test("catalog reply size is capped before redaction, not after", () => {
+	const page = fixture(20);
+	for (const entry of page.entries) {
+		for (const field of ["title", "artist", "album", "type", "directory", "filename"])
+			entry[field] = "\u0001".repeat(42);
+	}
+	page.entries[0].title += "x".repeat(32768 - JSON.stringify(page).length);
+	const reply = () => parseReply(find, JSON.stringify(page));
+	assert.equal(reply().entries[0].title, "[hidden]");
+	page.entries[0].title += "x";
+	assert.deepEqual(reply(), { error: "invalid" });
+});
+
 test("unified consent, live revoke, cross-scope ids and stale revisions", async () => {
 	const broker = channels();
 	let id = "";

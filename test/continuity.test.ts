@@ -107,3 +107,14 @@ test("failed library proof retires even a local selection and late success canno
 	assert.equal(items.current.available!(), false);
 	assert.equal(out.items, undefined);
 });
+
+test("a different grant revokes a pending delegated selection even after the source recovers", () => {
+	const { player, out, items } = setup();
+	player.transport(false);
+	player.transport(true);
+	player.checked(player.epoch(), true);
+	player.confirmAccess(player.epoch(), {});
+	assert.equal(items.current.available!(), false);
+	assert.equal(out.items, undefined);
+	assert.equal(player.queue.current, 1);
+});
