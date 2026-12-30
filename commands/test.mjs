@@ -67,6 +67,7 @@ test("ephemeral command: no fanout, replay, concurrent sends, or revoked deliver
 	assert.equal(await broker.dispatch("a", command), false);
 	assert.equal(player.take("wrong"), null);
 	assert.deepEqual(player.take(id), command);
+	assert.equal(player.reply(id, true), true);
 	assert.equal(await sent, true);
 	assert.equal(player.take(id), null);
 	const abort = new AbortController();
@@ -113,6 +114,7 @@ test(
 			const id = receiver.pending.value;
 			assert.ok(id);
 			assert.deepEqual(await receiver.take({ id }, c), { cmd: "pause" });
+			assert.equal(await receiver.reply({ id, value: true }, c), true);
 			assert.equal(await sent, true);
 			assert.equal(await receiver.take({ id }, c), null);
 			const pi = (await thingsStore(server.host, ctx)).pi;
@@ -239,6 +241,7 @@ test("a real Roam worker dispatches a scripted personal command", { timeout: 600
 		assert.ok(receiver.pending.value);
 		let last = receiver.pending.value;
 		assert.deepEqual(await receiver.take({ id: last }, c), { cmd: "pause" });
+		assert.equal(await receiver.reply({ id: last, value: true }, c), true);
 		const page = fixture(2);
 		for (const [command, response] of [
 			[{ cmd: "search", search: { text: "aura", sort: "title" } }, page],
@@ -327,6 +330,7 @@ test("unified consent, live revoke, cross-scope ids and stale revisions", async 
 	const sent = broker.request("a", find);
 	assert.equal(player.reply(id, fixture()), false);
 	assert.deepEqual(player.take(id), find);
+	assert.equal(player.reply(id, true), false);
 	const page = fixture(),
 		raw = page.entries[0].id;
 	assert.equal(player.reply(id, page), true);
@@ -598,4 +602,32 @@ test("library guard survives a transport gap but not preference removal and rest
 	await env.preference(saved.library);
 	assert.notEqual(await guard(second), initial);
 	await env.run(async (receiver, c) => assert.equal(await receiver.restore(saved, c), false));
+});
+
+test("taking a control is not acceptance; receipts are one-use and scoped to the live command", async () => {
+	const broker = channels();
+	let id;
+	const player = broker.connect(
+		"test",
+		() => true,
+		(next) => {
+			id = next;
+		},
+		new Grant(),
+	);
+	const resume = { cmd: "resume" };
+	const rejected = broker.dispatch("test", resume);
+	assert.equal(player.reply(id, true), false);
+	assert.deepEqual(player.take(id), resume);
+	assert.equal(player.take(id), null);
+	assert.equal(player.reply(id, fixture()), false);
+	assert.equal(player.reply(id, false), true);
+	assert.equal(await rejected, false);
+	const old = id;
+	const unconfirmed = broker.dispatch("test", resume);
+	assert.deepEqual(player.take(id), resume);
+	assert.equal(player.reply(old, true), false);
+	player.close();
+	assert.equal(player.reply(id, true), false);
+	assert.equal(await unconfirmed, null);
 });
