@@ -11,8 +11,6 @@ function label(action: JukeProposal) {
 			return "Allow viewers to manage music";
 		case "restrict-viewers":
 			return "Limit viewers to listening";
-		case "rate":
-			return `Change speed to ${action.rate}×`;
 		case "stop":
 			return "Stop for everyone";
 		case "reset":

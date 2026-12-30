@@ -57,14 +57,7 @@ class Room {
 			clearInterval(this.checkpoint);
 			this.checkpoint = undefined;
 		}
-		if (
-			!force &&
-			playing &&
-			this.saved?.queue === next.queue &&
-			this.saved.rate === next.rate &&
-			this.saved.index === next.index
-		)
-			return;
+		if (!force && playing && this.saved?.queue === next.queue && this.saved.index === next.index) return;
 		return this.save(next);
 	}
 	save(next: SavedQueue) {

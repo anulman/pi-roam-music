@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import type { JukeCommand } from "../commands/jukebox.ts";
+import { checkValue } from "@earendil-works/pi-roam/v1";
+import { JukeAction, type JukeCommand, JukeProposal } from "../commands/jukebox.ts";
 import { SessionQueue } from "../commands/session-queue.ts";
 import { SessionStore } from "../commands/session-store.ts";
 import type { SessionTransport } from "../commands/transport.ts";
@@ -40,7 +41,7 @@ function fixture(commit?: () => boolean) {
 			0,
 			{ ...rights, manage },
 		);
-	return { page, view, act, close: () => audio.close(page, 0) };
+	return { queue, page, view, act, close: () => audio.close(page, 0) };
 }
 
 test("reordering duplicate titles keeps the selected occurrence and rejects stale edits", () => {
@@ -65,8 +66,8 @@ test("a listener can pause but cannot alter the queue without management rights"
 	assert(act({ op: "replace", tracks: [item("First"), item("Second")] }));
 	assert(act({ op: "pause" }, false));
 	const before = view();
-	for (const op of ["next", "stop", "clear", "reset", "rate", "seek", "select", "replace"] as const)
-		assert.equal(act({ op, index: 1, tracks: [item("Third")], rate: 1.5, pos: 5 }, false), false);
+	for (const op of ["next", "stop", "clear", "reset", "seek", "select", "replace"] as const)
+		assert.equal(act({ op, index: 1, tracks: [item("Third")], pos: 5 }, false), false);
 	assert.deepEqual(view(), before);
 });
 
@@ -88,10 +89,11 @@ test("server checkpoints retain shared occurrences only; cursor changes never re
 		{ ...item("same"), insertedAt: 1 },
 		{ ...item("same"), insertedAt: 2 },
 	];
-	const a = { queue, index: 1, pos: 4500, rate: 2 };
-	const b = { queue: queue.slice(0, 1), index: 0, pos: 10, rate: 0.75 };
+	const a = { queue, index: 1, pos: 4500 };
+	const b = { queue: queue.slice(0, 1), index: 0, pos: 10 };
 	store.save("a", a);
 	store.save("b", b);
+	db.exec("UPDATE jukebox SET rate=CASE WHEN selected=1 THEN 2 ELSE 0.5 END");
 	const saved = store.load("a");
 	assert.deepEqual(saved, a);
 	assert(saved);
@@ -99,6 +101,7 @@ test("server checkpoints retain shared occurrences only; cursor changes never re
 	const next = { ...saved, pos: 6800 };
 	store.save("a", next, saved);
 	assert.deepEqual(store.load("a"), next);
+	assert.equal(db.prepare("SELECT rate FROM jukebox WHERE selected=1").get()?.rate, 1);
 	db.exec("PRAGMA query_only=ON");
 	store.save("a", next, next);
 	db.exec("PRAGMA query_only=OFF");
@@ -129,4 +132,18 @@ test("a failed structural edit leaves live occurrences and revision unchanged fo
 	writable = true;
 	assert(act({ op: "clear" }));
 	assert.equal(view().queue.length, 0);
+});
+
+test("Music refuses speed changes from managers, direct controls and agent proposals", () => {
+	const { queue, act, view } = fixture();
+	assert(act({ op: "replace", tracks: [item("Song")] }));
+	const before = view();
+	for (const rate of [0.5, 1, 2]) {
+		const legacy = { op: "rate", rate };
+		assert(checkValue(JukeAction, legacy));
+		assert(checkValue(JukeProposal, legacy));
+		assert.equal(act(legacy as unknown as JukeCommand), false);
+		assert.equal(queue.shared(legacy as JukeAction, 0), false);
+	}
+	assert.deepEqual(view(), before);
 });

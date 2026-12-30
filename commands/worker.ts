@@ -67,16 +67,12 @@ export default defineFacet((host) => {
 			replay: "unsafe",
 			executionMode: "sequential",
 			description:
-				"Only on explicit request: ask the current person to approve one shared session jukebox action. Defaults to this session. Use to only for an explicitly named target session. For seek give pos in milliseconds. For speed give rate 0.5–2. Only a current session administrator may confirm allow-viewers or restrict-viewers here. Never use for private playback. Not executed until approved; do not retry.",
+				"Only on explicit request: ask the current person to approve one shared session jukebox action. Defaults to this session. Use to only for an explicitly named target session. For seek give pos in milliseconds. Only a current session administrator may confirm allow-viewers or restrict-viewers here. Never use for private playback. Not executed until approved; do not retry.",
 			execute: async ({ to = current, action }, api, context) => {
 				if (isPolicy(action) && to !== current)
 					return { output: [{ type: "text", text: "Request viewer management in the target session itself." }] };
 				const person = await api.commit((tx) => requester(tx, api.conversationId), context);
-				if (
-					!person ||
-					(action.op === "rate" && action.rate === undefined) ||
-					(action.op === "seek" && action.pos === undefined)
-				)
+				if (!person || (action.op === "seek" && action.pos === undefined))
 					return { output: [{ type: "text", text: "Need a current person and a complete action." }] };
 				const card = await chord(
 					async (ctx) => (await ctx.get(JukeRequest, { to, person })).request({ action }, ctx),

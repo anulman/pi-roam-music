@@ -21,10 +21,9 @@ const id = str({ pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{
 const counter = int({ min: 0, max: Number.MAX_SAFE_INTEGER });
 const position = int({ min: 0, max: 2_147_483_647 });
 const offset = int({ min: 0, max: 99 });
-const rate = num({ min: 0.5, max: 2 });
 const entry = { key: id, title: str({ min: 1, max: 160 }), duration: position };
 const track = obj({ ...entry, insertedAt: counter });
-export const SavedQueue = obj({ queue: arr(track, { max: 100 }), index: offset, pos: position, rate });
+export const SavedQueue = obj({ queue: arr(track, { max: 100 }), index: offset, pos: position });
 export type SavedQueue = Static<typeof SavedQueue>;
 export type SharedTrack = Static<typeof track>;
 const version = { lease: id, seq: counter, revision: counter, epoch: counter };
@@ -38,7 +37,7 @@ const view = obj({
 	queue: arr(track, { max: 100 }),
 	index: int({ min: -1, max: 99 }),
 	pos: position,
-	rate,
+	rate: num({ min: 1, max: 1 }),
 	at: counter,
 	playing: counter,
 	joined: counter,
@@ -54,7 +53,6 @@ const command = obj({
 		"stall",
 		"stop",
 		"reset",
-		"rate",
 		"next",
 		"previous",
 		"seek",
@@ -69,7 +67,6 @@ const command = obj({
 	guard: opt(id),
 	barrier: opt(id),
 	pos: opt(position),
-	rate: opt(rate),
 	index: opt(offset),
 	to: opt(offset),
 	tracks: opt(arr(obj({ ...entry, insertedAt: opt(counter) }), { max: 100 })),
@@ -92,9 +89,8 @@ export const Jukebox = music.remote(
 	{ linger: false },
 );
 export const JukeAction = obj({
-	op: oneOf("next", "previous", "seek", "stop", "reset", "rate"),
+	op: oneOf("next", "previous", "seek", "stop", "reset"),
 	pos: opt(position),
-	rate: opt(rate),
 });
 export type JukeAction = Static<typeof JukeAction>;
 const ViewerPolicy = obj({ op: oneOf("allow-viewers", "restrict-viewers") });

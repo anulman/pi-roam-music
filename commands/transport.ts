@@ -20,7 +20,9 @@ export type Report = {
 	guard?: string;
 	duration?: number;
 };
+export type Speed = { readonly min: number; readonly max: number } | { readonly options: readonly number[] };
 export interface QueueProvider {
+	speed?: Speed;
 	resume?: Pick<Clock, "pos" | "rate">;
 	current(): { key: string; duration: number } | undefined;
 	duration(ms: number): void;
@@ -28,6 +30,7 @@ export interface QueueProvider {
 }
 export interface SessionTransport {
 	readonly epoch: number;
+	readonly speed?: Speed;
 	open(): Page;
 	close(page: Page, now: number): void;
 	view(page: Page): Clock & Page;

@@ -13,12 +13,11 @@ export class SessionStore {
  ) STRICT`);
 	}
 	load(id: string): SavedQueue | undefined {
-		const row = this.db.prepare("SELECT pos,rate,selected,tracks FROM jukebox WHERE session=?").get(this.key(id));
+		const row = this.db.prepare("SELECT pos,selected,tracks FROM jukebox WHERE session=?").get(this.key(id));
 		if (!row) return;
 		try {
 			const data = {
 				pos: row.pos,
-				rate: row.rate,
 				index: row.selected,
 				queue: JSON.parse(String(row.tracks)),
 			} as SavedQueue;
@@ -43,16 +42,14 @@ export class SessionStore {
 			if (prior) this.clear(id);
 			return;
 		}
-		const { queue, index, pos, rate } = next;
+		const { queue, index, pos } = next;
 		if (prior?.queue === queue) {
-			if (prior.index !== index || prior.pos !== pos || prior.rate !== rate)
-				this.db
-					.prepare("UPDATE jukebox SET pos=?,rate=?,selected=? WHERE session=?")
-					.run(pos, rate, index, this.key(id));
+			if (prior.index !== index || prior.pos !== pos)
+				this.db.prepare("UPDATE jukebox SET pos=?,rate=1,selected=? WHERE session=?").run(pos, index, this.key(id));
 			return;
 		}
 		this.db
-			.prepare("INSERT OR REPLACE INTO jukebox(session,pos,rate,selected,tracks) VALUES(?,?,?,?,?)")
-			.run(this.key(id), pos, rate, index, JSON.stringify(queue));
+			.prepare("INSERT OR REPLACE INTO jukebox(session,pos,rate,selected,tracks) VALUES(?,?,1,?,?)")
+			.run(this.key(id), pos, index, JSON.stringify(queue));
 	}
 }

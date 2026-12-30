@@ -24,7 +24,7 @@ export class SessionQueue {
 			this.#index = saved.index;
 		}
 		const audio = sessions.open(session, {
-			resume: saved && { pos: saved.pos, rate: saved.rate },
+			resume: saved && { pos: saved.pos, rate: 1 },
 			current: () => {
 				const t = this.#queue[this.#index];
 				if (t) return { key: `${t.insertedAt}:${t.key}`, duration: t.duration };
@@ -39,7 +39,7 @@ export class SessionQueue {
 	}
 	snapshot(now: number) {
 		const clock = this.audio.snapshot(now);
-		if (clock) return { ...clock, queue: this.#queue, index: this.#index };
+		if (clock) return { pos: clock.pos, playing: clock.playing, queue: this.#queue, index: this.#index };
 	}
 	view(page: Page, rights: Rights): JukeView {
 		return {
@@ -59,7 +59,7 @@ export class SessionQueue {
 	shared(c: JukeAction, now: number) {
 		if (c.op === "next" || c.op === "previous")
 			return this.#select(this.#index + (c.op === "next" ? 1 : -1)) && this.audio.change(now);
-		return this.audio.shared(c, now);
+		return (c.op === "seek" || c.op === "stop" || c.op === "reset") && this.audio.shared(c, now);
 	}
 	act(page: Page, c: JukeCommand, now: number, rights: Rights) {
 		if (!page.lease || c.lease !== page.lease || c.seq !== page.seq + 1) return false;
@@ -76,7 +76,7 @@ export class SessionQueue {
 		const prior = queue.indexOf(this.#queue[this.#index]);
 		const index = prior >= 0 ? prior : Math.min(fallback, queue.length - 1);
 		const pos = prior >= 0 ? clock.pos : 0;
-		if (this.commit && !this.commit({ queue, index, pos, rate: clock.rate })) return false;
+		if (this.commit && !this.commit({ queue, index, pos })) return false;
 		this.#queue = queue;
 		this.#index = index;
 		this.revision++;
@@ -91,8 +91,7 @@ export class SessionQueue {
 			case "next":
 			case "previous":
 			case "seek":
-			case "rate":
-				return this.shared({ op, pos: c.pos, rate: c.rate }, now);
+				return this.shared({ op, pos: c.pos }, now);
 			case "clear":
 				return this.#edit([], 0, now);
 			case "select":
