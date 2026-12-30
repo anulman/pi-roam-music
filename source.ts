@@ -62,9 +62,9 @@ export type ReadAccess = { signal(): AbortSignal; playing(id: string): boolean }
 export function source(track: Track, permission?: ReadAccess) {
 	const access = new AbortController();
 	const mime = trackMime(track) ?? "audio/mpeg";
-	const file: Omit<MediaFile, "mime" | "read"> & RangeFile = track.file
-		? track.file
-		: lazyBlob(track, access.signal, mime);
+	const stream = track.file ? undefined : track.stream?.();
+	const file: Omit<MediaFile, "mime" | "read"> & RangeFile =
+		track.file ?? stream ?? lazyBlob(track, access.signal, mime);
 	const local = selectedFiles.get(track);
 	const available = () => !access.signal.aborted && !permission?.signal().aborted;
 	const authorize = (signal: AbortSignal) => {
@@ -110,5 +110,14 @@ export function source(track: Track, permission?: ReadAccess) {
 			return bytes;
 		},
 	};
+	if (!track.file && stream) {
+		item.rangeOnly = (track.bytes ?? 0) > limit;
+		item.resolve = async (signal, route, accepts) => {
+			const stop = authorize(signal);
+			const result = await stream.resolve(stop, route, accepts);
+			stop.throwIfAborted();
+			return result;
+		};
+	}
 	return { item, close: () => access.abort() };
 }

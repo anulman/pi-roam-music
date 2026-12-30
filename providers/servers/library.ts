@@ -1,6 +1,7 @@
 import { audioMime, limit } from "../../local.ts";
 import { fileLabels, fileType, ordinal, textLabel } from "../../metadata.ts";
 import type { ServerTrack, SourceProps } from "../../provider.ts";
+import { badReply, LibraryError, receive, type Span, stream } from "./range.ts";
 
 export const servers = {
 	navidrome: { name: "Navidrome / OpenSubsonic", credential: "Player API key" },
@@ -12,13 +13,27 @@ export type Server = keyof typeof servers;
 type Metadata = Record<string, unknown>;
 type Params = Record<string, string>;
 type Read = (path: string, params?: Params) => Promise<Metadata>;
-type Song = Omit<ServerTrack, "load" | "detail"> & { path: string; params?: Params };
+type Song = Omit<ServerTrack, "load" | "detail" | "stream"> & { path: string; params?: Params; nativeOnly?: boolean };
+type Part = { nativeOnly?: boolean; path: string; type?: string; codec?: string; bytes?: number; filename?: string };
 const pageSize = 250;
 const maxTracks = 10_000;
-const MiB = 1024 * 1024;
+function byteSize(size: unknown) {
+	const value = typeof size === "string" && /^\d+$/.test(size) ? Number(size) : size;
+	return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+function nativeProfile(rate: unknown, channels: unknown, depth: unknown) {
+	const bits = byteSize(depth);
+	return (
+		(byteSize(rate) ?? 0) > 65535 ||
+		(byteSize(channels) ?? 0) > 2 ||
+		(bits !== undefined && bits !== 16 && bits !== 24)
+	);
+}
+function flac(track: Part) {
+	return !track.nativeOnly && track.type === "flac" && (track.codec ?? track.type) === "flac";
+}
 
-export class LibraryError extends Error {}
-const badReply = () => new LibraryError("Unexpected response. Check the server URL and library format.");
+export { LibraryError } from "./range.ts";
 
 function object(value: unknown): Metadata {
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw badReply();
@@ -54,31 +69,8 @@ function serverBase(address: string) {
 	return url.href.replace(/\/$/, "");
 }
 
-async function boundedBlob(response: Response, max: number) {
-	if (!response.body) throw badReply();
-	if (Number(response.headers.get("content-length")) > max) {
-		await response.body.cancel();
-		throw new LibraryError(`Response exceeds ${max / MiB} MiB.`);
-	}
-	const reader = response.body.getReader();
-	const chunks: BlobPart[] = [];
-	let bytes = 0;
-	while (true) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		bytes += value.byteLength;
-		if (bytes > max) {
-			await reader.cancel();
-			throw new LibraryError(`Response exceeds ${max / MiB} MiB.`);
-		}
-		chunks.push(value);
-	}
-	if (!bytes) throw badReply();
-	return new Blob(chunks, { type: response.headers.get("content-type") || "" });
-}
-
-function plexSource(row: Metadata, supports: SourceProps["supports"]) {
-	let best: Pick<Song, "filename" | "path" | "type" | "codec" | "bytes"> | undefined;
+function plexSource(row: Metadata, supports: SourceProps["supports"], progressive: boolean) {
+	let best: Part | undefined;
 	let score = -1;
 	for (const media of list(row.Media)) {
 		if (!Array.isArray(media.Part) || media.Part.length !== 1) continue;
@@ -93,17 +85,22 @@ function plexSource(row: Metadata, supports: SourceProps["supports"]) {
 		const type = fileType(media.container) ?? fileType(path.split(".").pop());
 		const codec = fileType(media.audioCodec);
 		const mime = audioMime(type, codec);
-		const bytes =
-			typeof part.size === "string" && /^\d+$/.test(part.size)
-				? Number(part.size)
-				: typeof part.size === "number"
-					? part.size
-					: undefined;
-		const playable = (bytes === undefined || bytes <= limit) && mime && supports?.(mime, "blob");
+		const bytes = byteSize(part.size);
+		const candidate = {
+			nativeOnly: nativeProfile(media.audioSamplingRate, media.audioChannels, media.audioBitDepth),
+			path: path.slice(1),
+			type,
+			codec,
+			bytes,
+			filename: fileLabels(part.file).filename,
+		};
+		const playable =
+			(progressive && flac(candidate)) ||
+			((bytes === undefined || bytes <= limit) && mime && supports?.(mime, "blob"));
 		const lossless = codec === "alac" || (codec ?? type) === "flac" || codec === "pcm";
 		const rank = playable ? (lossless ? 2 : 1) : 0;
 		if (rank > score) {
-			best = { path: path.slice(1), type, codec, bytes, filename: fileLabels(part.file).filename };
+			best = candidate;
 			score = rank;
 		}
 		if (!supports || score === 2) break;
@@ -111,7 +108,12 @@ function plexSource(row: Metadata, supports: SourceProps["supports"]) {
 	if (!best) throw badReply();
 	return best;
 }
-async function* songs(kind: Server, read: Read, supports: SourceProps["supports"]): AsyncGenerator<Song> {
+async function* songs(
+	kind: Server,
+	read: Read,
+	supports: SourceProps["supports"],
+	progressive: boolean,
+): AsyncGenerator<Song> {
 	if (kind === "navidrome") {
 		for (let offset = 0; ; offset += pageSize) {
 			const response = await read("rest/search3.view", {
@@ -137,6 +139,8 @@ async function* songs(kind: Server, read: Read, supports: SourceProps["supports"
 					disc: ordinal(row.discNumber),
 					track: ordinal(row.track),
 					filename: labels.filename,
+					bytes: byteSize(row.size),
+					nativeOnly: nativeProfile(row.samplingRate, row.channelCount, row.bitDepth),
 					type: fileType(row.suffix) ?? labels.type,
 					path: "rest/stream.view",
 					params: { id, format: "raw" },
@@ -172,6 +176,8 @@ async function* songs(kind: Server, read: Read, supports: SourceProps["supports"
 					disc: ordinal(row.ParentIndexNumber),
 					track: ordinal(row.IndexNumber),
 					type: fileType(row.Container),
+					bytes: byteSize(row.Size),
+					nativeOnly: nativeProfile(row.SampleRate, row.Channels, row.BitDepth),
 					path: `Audio/${id}/stream`,
 					params: { static: "true" },
 				};
@@ -198,10 +204,11 @@ async function* songs(kind: Server, read: Read, supports: SourceProps["supports"
 			const rows = list(page.Metadata ?? []);
 			for (const row of rows) {
 				if (row.type !== "track") throw badReply();
+				const part = plexSource(row, supports, progressive);
 				yield {
 					id: identifier(row.ratingKey),
 					title: label(row.title),
-					...plexSource(row, supports),
+					...part,
 					artist: textLabel(row.originalTitle) ?? textLabel(row.grandparentTitle),
 					album: textLabel(row.parentTitle),
 					disc: ordinal(row.parentIndex),
@@ -231,11 +238,12 @@ export async function openLibrary(
 		credential = "";
 		controller.abort();
 	}
-	async function request(path: string, params: Params, signal: AbortSignal, audio: boolean) {
+	async function request(path: string, params: Params, signal: AbortSignal, audio: boolean, span?: Span) {
 		const active = AbortSignal.any([controller.signal, signal, AbortSignal.timeout(audio ? 120_000 : 20_000)]);
 		active.throwIfAborted();
 		const url = new URL(`${base}/${path}`);
 		const headers = new Headers({ Accept: audio ? "audio/*, application/octet-stream" : "application/json" });
+		if (span) headers.set("Range", `bytes=${span.start}-${span.start + span.count - 1}`);
 		let body: URLSearchParams | undefined;
 		if (kind === "navidrome") {
 			body = new URLSearchParams({ v: "1.16.1", c: "PiSpeechMusic", f: "json", apiKey: credential, ...params });
@@ -262,22 +270,22 @@ export async function openLibrary(
 				cache: "no-store",
 				referrerPolicy: "no-referrer",
 			});
-			if (response.status === 401 || response.status === 403)
-				throw new LibraryError("Access denied. Check your personal token and library permissions.");
-			if (!response.ok) throw new LibraryError(`Music server returned ${response.status}. Check your server URL.`);
-			if (audio && !/^(audio\/|application\/octet-stream\b)/i.test(response.headers.get("content-type") ?? ""))
-				throw badReply();
-			const blob = await boundedBlob(response, audio ? limit : 4 * MiB);
+			const part = await receive(response, audio, span);
 			active.throwIfAborted();
-			return blob;
+			return part;
 		} catch (error) {
 			active.throwIfAborted();
 			if (error instanceof LibraryError) throw error;
 			throw new LibraryError("Server unavailable. Check HTTPS, your connection and browser access (CORS).");
 		}
 	}
+	async function whole(path: string, params: Params, signal: AbortSignal, audio: boolean) {
+		const reply = await request(path, params, signal, audio);
+		if (!reply) throw badReply();
+		return reply.body;
+	}
 	async function read(path: string, params: Params = {}) {
-		const content = await (await request(path, params, setup, false)).text();
+		const content = await (await whole(path, params, setup, false)).text();
 		try {
 			return object(JSON.parse(content));
 		} catch {
@@ -286,13 +294,13 @@ export async function openLibrary(
 	}
 	try {
 		const tracks = new Map<string, ServerTrack>();
-		for await (const song of songs(kind, read, supports)) {
+		const progressive = supports?.("audio/flac", "range") === true;
+		for await (const song of songs(kind, read, supports, progressive)) {
 			if (tracks.size >= maxTracks)
 				throw new LibraryError(`Libraries larger than ${maxTracks} tracks aren't supported yet.`);
 			if (tracks.has(song.id)) throw badReply();
-			const id = crypto.randomUUID();
 			tracks.set(song.id, {
-				id,
+				id: crypto.randomUUID(),
 				title: textLabel(song.title) || "Untitled",
 				artist: song.artist,
 				album: song.album,
@@ -303,12 +311,23 @@ export async function openLibrary(
 				disc: song.disc,
 				track: song.track,
 				detail: song.artist,
-				load: (signal) => request(song.path, song.params ?? {}, signal, true),
+				async load(signal) {
+					if ((song.bytes ?? 0) > limit) throw badReply();
+					return whole(song.path, song.params ?? {}, signal, true);
+				},
+				stream:
+					progressive && flac(song)
+						? () =>
+								stream(controller.signal, song.bytes, (signal, span) =>
+									request(song.path, song.params ?? {}, signal, true, span),
+								)
+						: undefined,
 			});
 		}
 		setup.throwIfAborted();
 		if (!tracks.size) throw new LibraryError("No audio tracks found for this account.");
-		return { name: servers[kind].name, tracks: [...tracks.values()], dispose };
+		const rows = [...tracks.values()];
+		return { name: servers[kind].name, tracks: rows, ranges: rows.every((track) => track.stream), dispose };
 	} catch (error) {
 		dispose();
 		throw error;

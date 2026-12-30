@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import type { Driver, ReadPurpose } from "./driver-contract.ts";
+import type { Driver, Item, ReadPurpose } from "./driver-contract.ts";
 
 export interface RangeFile {
 	size: number;
@@ -26,6 +26,7 @@ interface Labels {
 }
 export interface ServerTrack extends Labels {
 	bytes?: number;
+	stream?(): RangeFile & Required<Pick<Item, "resolve">>;
 	file?: never;
 	load(signal: AbortSignal): Promise<Blob>;
 }

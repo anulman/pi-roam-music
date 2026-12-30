@@ -124,10 +124,16 @@ export class Player {
 	}
 	#formatError = "";
 	#unsupported(track: Track) {
-		if (!track.file && track.bytes !== undefined && track.bytes > limit)
+		const bound = this.#driver?.snapshot().route;
+		if (
+			!track.file &&
+			((track.stream && bound === "blob" && (track.bytes ?? 0) > limit) || (!track.stream && bound === "range"))
+		)
+			return "Stop Voice, then choose this track in the queue to switch playback formats.";
+		if (!track.file && !track.stream && track.bytes !== undefined && track.bytes > limit)
 			return "Track exceeds the 64 MiB server limit.";
 		const mime = trackMime(track, track.codec ?? track.type);
-		const route = track.file && !selectedFiles.has(track) ? "range" : "blob";
+		const route = (track.file ? !selectedFiles.has(track) : track.stream) ? "range" : "blob";
 		return mime && this.#driver?.supports?.(mime, route) === false
 			? "Track unsupported by this source or browser."
 			: "";
@@ -298,7 +304,9 @@ export class Player {
 				case "unsupported":
 					return "This track cannot be streamed in this browser.";
 				case "stream":
-					return "Could not load or buffer this stream.";
+					return this.track && !this.track.file && this.track.stream
+						? "Cannot stream this FLAC. Check its audio profile and server range support, or try Files."
+						: "Could not load or buffer this stream.";
 				case "media":
 					return "The browser could not play this media.";
 				case "denied":

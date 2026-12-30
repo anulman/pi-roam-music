@@ -9,6 +9,12 @@ export interface MediaFile {
 	read(offset: number, length: number, signal: AbortSignal, purpose?: ReadPurpose): Promise<Uint8Array<ArrayBuffer>>;
 }
 export interface Item extends MediaFile {
+	rangeOnly?: boolean;
+	resolve?(
+		signal: AbortSignal,
+		route: "range" | "blob" | undefined,
+		accepts: (header: Uint8Array) => boolean,
+	): Promise<number | Blob>;
 	id: string;
 	title: string;
 	artist?: string;
@@ -28,6 +34,7 @@ export interface Snapshot {
 	seekable: boolean;
 	reason?: string;
 	prepared: boolean;
+	route?: "range" | "blob";
 	gain?: number;
 }
 export type DriverCommand =
