@@ -34,7 +34,7 @@ When you’ve allowed music access for this chat, you can ask for a **Play** but
 1. In your profile, open **Music → Music source → Files on this device** and choose files or a folder. On iPhone, use **Files → Browse** for Dropbox or another synced folder. Enable the storage app in Files first if needed. See [other sources](#connect-directly) for direct connections.
 2. Return to chat and open the music note. With an empty queue, **Play library from start** queues your tracks in album order and starts playback. For larger libraries, **Play up to 100 supported tracks** limits this to the first batch. Neither action requires chat access. For a specific selection, [ask the agent](#ask-the-agent).
 3. The music note shows the current track, timeline and queue. A green dot indicates playback. Closing the panel or Settings never revokes access or stops music. **Talk** pauses music for a conversation without activating a microphone. Choose **Resume** when ready. **Pause** never starts a timer to resume music.
-4. To switch providers, select **Disconnect** in Music settings. Reloading clears playback and one-visit permissions. Only remembered Dropbox connections and queues can restore.
+4. To switch providers, select **Disconnect** in Music settings. Reloading clears playback and one-visit permissions. Of your private sources, only remembered Dropbox connections and their queues can restore.
 
 Drag the scrubber or focus it and use the arrow keys. A paused seek changes where playback resumes. Seeking is unavailable during a load or audio interruption. A restored queue does not load audio to find a duration.
 
@@ -56,7 +56,7 @@ Music uses the two speech flags in `badlogic.voice/activity` v1. On a shared rou
 
 Music gives the verified Pi Roam Audio driver display labels and revocable access to the selected queue entry and its neighbors. During playback, Audio can read one page of up to 256 KiB for each adjacent FLAC entry. Only the selected track plays. Audio owns the single main-window player and its Media Session. Local files, personal server tracks and supported Dropbox FLAC streams need no plugin worker or host extension. Provider credentials remain in Music. The Pi server never receives media. These checks govern access among trusted plugins on the same page. They do not sandbox plugins.
 
-## Queue
+## Private queue
 
 **Remembered Dropbox only:** Wait for **Queue saved in this browser** before removing Music. The encrypted local snapshot survives normal reload, remount, removal and reinstall in the same browser profile, Pi origin, login and Dropbox authorization. It keeps ordered file IDs, revisions and sizes (including duplicates), selected occurrence and a best-effort playhead checked about every five seconds and on pause. It never stores playback intent, agent handles, names, paths or file data. On restore only unchanged files still listed are cued. Missing selections lose their position. Seek happens on a fresh playback request, not during restore. Unexpected shutdown can lose recent edits or seconds. Older in-memory queues cannot be migrated.
 
@@ -84,6 +84,10 @@ One remembered browser per person. Use a trusted, private browser profile. Pi's 
 ## Listen together
 
 Open the same Music panel from the music note or **Jukebox** in a session. When the session has tracks, use **Private queue** or **Session queue** to switch views while paused. All conversations in that session share one queue. **Replace session queue** or **Add to session queue** publishes the listed titles to everyone who can read it, not files, library access or private track IDs. Replacing a queue stops its listeners. Nothing starts just because you open or import a queue.
+
+**Shared titles stay on the Pi server** until you remove the entries, choose **Clear session queue** or delete the session. People who join later can see them too. Server administrators with database access can read these titles, and backups may retain old copies. The server remembers the order, selected occurrence, position and speed, not your private track mappings, files or credentials. Clearing your private queue does not clear the session queue.
+
+After a server restart the session is paused. Pair your tracks if needed and tap **Play here**. The server saves progress about every five seconds while playing. An abrupt shutdown can lose that much progress (about ten seconds of audio at 2×). To save the latest position, choose **Stop for everyone** before shutting down. If server storage fails, recent edits may not survive a restart. Check the queue after storage recovers and retry a failed Clear.
 
 Choose the matching recording from your own library for each entry, then tap **Play here**. Imported entries are paired in the importing tab. Identical titles never count as a match. Other devices can watch the session clock without playing. **Pause here** leaves the session on this device only. A spoken Pause cannot reliably identify your device: use **Pause here**, not **Stop for everyone**. After leaving, use **Play here** to rejoin at the current position. This replaces personal playback without editing your private queue.
 
