@@ -30,6 +30,7 @@ import { AccessOffer, AccessSender, MusicPermissions, MusicReceiver, MusicSender
 import { serveJukebox } from "./jukebox-server.ts";
 import { offers } from "./offers.ts";
 import { channels, personal } from "./queue.ts";
+import { SessionStore } from "./session-store.ts";
 
 const ChatGuard = music.local("chat-guard", {
 	version: 1,
@@ -42,9 +43,12 @@ const digest = (...values: string[]) => createHash("sha256").update(JSON.stringi
 
 class Ledger {
 	readonly db: DatabaseSync;
+	readonly sessions: SessionStore;
+
 	readonly active = new Map<string, () => void>();
 	constructor(dataDir: string) {
 		this.db = new DatabaseSync(join(dataDir, "server", "anulman.music-grants.sqlite"));
+		this.sessions = new SessionStore(this.db, digest);
 		this.db.exec("CREATE TABLE IF NOT EXISTS restrict_viewers(session TEXT PRIMARY KEY) STRICT");
 		this.db.exec(`CREATE TABLE IF NOT EXISTS grants(
    id TEXT PRIMARY KEY, owner TEXT NOT NULL, session TEXT NOT NULL, scope TEXT NOT NULL,
@@ -69,11 +73,12 @@ class Ledger {
 		return !this.db.prepare("SELECT 1 FROM restrict_viewers WHERE session=?").get(id);
 	}
 	removed(session: string) {
-		this.viewers(session, true);
 		const rows = this.db
 			.prepare("UPDATE grants SET revoked=1 WHERE session=? AND revoked=0 RETURNING id")
 			.all(digest(session));
 		for (const row of rows) this.active.get(String(row.id))?.();
+		this.sessions.clear(session);
+		this.viewers(session, true);
 	}
 	forget(person: string, id: string) {
 		const hash = digest(id);
@@ -134,14 +139,14 @@ export default defineFacet((host, self) => {
 	);
 	const players = channels();
 	let ledger: Ledger | undefined;
-	const retire = serveJukebox(host, self, (id, allow) => {
+	const jukebox = serveJukebox(host, self, () => {
 		if (!ledger) throw new Error("Jukebox policy unavailable");
-		return ledger.viewers(id, allow);
+		return ledger;
 	});
 	self.contribute(SessionRemoved, async (session) => {
 		if (!ledger) throw new Error("Music permissions temporarily unavailable");
+		jukebox.retire(session);
 		ledger.removed(session);
-		retire(session);
 	});
 	contribute(host, music.id("permissions-watch"), (watch) => {
 		const runtime = watch.registry(ServerRuntime);
@@ -154,7 +159,10 @@ export default defineFacet((host, self) => {
 				return store;
 			},
 			(store) => {
-				if (ledger === store) ledger = undefined;
+				if (ledger === store) {
+					jukebox.close();
+					ledger = undefined;
+				}
 				store.db.close();
 			},
 		);

@@ -21,6 +21,7 @@ export type Report = {
 	duration?: number;
 };
 export interface QueueProvider {
+	resume?: Pick<Clock, "pos" | "rate">;
 	current(): { key: string; duration: number } | undefined;
 	duration(ms: number): void;
 	next(): boolean;
@@ -30,6 +31,7 @@ export interface SessionTransport {
 	open(): Page;
 	close(page: Page, now: number): void;
 	view(page: Page): Clock & Page;
+	snapshot(now: number): { pos: number; rate: number; playing: boolean } | undefined;
 	delay(now: number): number | undefined;
 	advance(now: number): boolean;
 	change(now: number, stop?: boolean): boolean;

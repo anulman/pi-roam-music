@@ -18,9 +18,11 @@ import {
 import { callerKey, Gives, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 
 import { music } from "../plugin.ts";
-import { isPolicy, Jukebox, JukeDecision, type JukeProposal, JukeRequest } from "./jukebox.ts";
+import { isPolicy, Jukebox, JukeDecision, type JukeProposal, JukeRequest, type SavedQueue } from "./jukebox.ts";
 import { connect, Route } from "./session-output.ts";
 import { SessionQueue } from "./session-queue.ts";
+import type { SessionStore } from "./session-store.ts";
+import type { Sessions } from "./transport.ts";
 
 const now = () => Math.floor(performance.now());
 const Membership = music.local("jukebox-membership", {
@@ -33,10 +35,59 @@ class Room {
 	readonly queue: SessionQueue;
 	readonly listeners = new Set<() => void>();
 	timer?: ReturnType<typeof setTimeout>;
-	constructor(queue: SessionQueue) {
-		this.queue = queue;
+	readonly store: SessionStore;
+	readonly id: string;
+	saved?: SavedQueue;
+	checkpoint?: ReturnType<typeof setInterval>;
+	closed = false;
+	failed = false;
+	constructor(id: string, audio: Sessions, store: SessionStore, allow: boolean) {
+		this.store = store;
+		this.id = id;
+		this.saved = store.load(id);
+		this.queue = new SessionQueue(id, audio, allow, this.saved, (next) => this.save(next));
+	}
+	persist(force = false) {
+		if (this.closed) return;
+		const data = this.queue.snapshot(now());
+		if (!data) return;
+		const { playing, ...next } = data;
+		if (playing && !this.checkpoint) this.checkpoint = setInterval(() => this.persist(true), 5000);
+		if (!playing) {
+			clearInterval(this.checkpoint);
+			this.checkpoint = undefined;
+		}
+		if (
+			!force &&
+			playing &&
+			this.saved?.queue === next.queue &&
+			this.saved.rate === next.rate &&
+			this.saved.index === next.index
+		)
+			return;
+		return this.save(next);
+	}
+	save(next: SavedQueue) {
+		try {
+			this.store.save(this.id, next, this.saved);
+			this.saved = next.queue.length ? next : undefined;
+			this.failed = false;
+			return true;
+		} catch {
+			if (!this.failed) console.warn("Music session checkpoint failed. Check server storage.");
+			this.failed = true;
+			return false;
+		}
+	}
+	close(save: boolean) {
+		if (save) this.persist(true);
+		this.closed = true;
+		clearInterval(this.checkpoint);
+		clearTimeout(this.timer);
+		this.queue.audio.dispose();
 	}
 	notify() {
+		const saved = this.persist() !== false;
 		clearTimeout(this.timer);
 		for (const update of this.listeners) update();
 		const delay = this.queue.audio.delay(now());
@@ -45,13 +96,15 @@ class Room {
 				this.queue.audio.advance(now());
 				this.notify();
 			}, delay);
+		return saved;
 	}
 	run(change: (t: number) => boolean) {
+		if (this.closed) return false;
 		const t = now();
 		const tick = this.queue.audio.advance(t);
 		const ok = change(t);
-		if (ok || tick) this.notify();
-		return ok;
+		if (ok || tick) return this.notify() && ok;
+		return false;
 	}
 }
 
@@ -69,20 +122,25 @@ type Offer = {
 export function serveJukebox(
 	host: FacetHost<PiRoamPrincipal>,
 	self: FacetSelf,
-	policy: (id: SessionId, allow?: boolean) => boolean,
+	ledger: () => {
+		sessions: SessionStore;
+		viewers(id: string, allow?: boolean): boolean;
+	},
 ) {
 	const rooms = new Map<SessionId, Room>();
 	const offers = new Map<string, Offer>();
-	const route = connect(host, self, () => {
-		for (const id of rooms.keys()) retire(id);
+	const close = () => {
+		for (const id of rooms.keys()) retire(id, true);
 		offers.clear();
-	});
+	};
+	const route = connect(host, self, close);
 	function room(session: SessionId) {
 		let box = rooms.get(session);
 		if (!box) {
 			const audio = route();
 			if (!audio) throw forbidden("Session audio unavailable");
-			box = new Room(new SessionQueue(session, audio, policy(session)));
+			const db = ledger();
+			box = new Room(session, audio, db.sessions, db.viewers(session));
 			rooms.set(session, box);
 		}
 		return box;
@@ -90,10 +148,9 @@ export function serveJukebox(
 	const expire = (session: SessionId) => {
 		for (const [id, p] of offers) if (p.from === session || p.to === session) offers.delete(id);
 	};
-	const retire = (session: SessionId) => {
+	const retire = (session: SessionId, save = false) => {
 		expire(session);
-		clearTimeout(rooms.get(session)?.timer);
-		rooms.get(session)?.queue.audio.dispose();
+		rooms.get(session)?.close(save);
 		rooms.delete(session);
 	};
 	host.serve(
@@ -275,7 +332,7 @@ export function serveJukebox(
 						if (!approve) return true;
 						if (!isPolicy(p.action)) return queue.shared(p.action, t);
 						const allowViewers = p.action.op === "allow-viewers";
-						queue.allowViewers = policy(to, allowViewers);
+						queue.allowViewers = ledger().viewers(to, allowViewers);
 						queue.revision++;
 						expire(to);
 						return queue.allowViewers === allowViewers;
@@ -301,5 +358,5 @@ export function serveJukebox(
 			},
 		},
 	);
-	return retire;
+	return { retire, close };
 }

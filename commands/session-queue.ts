@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import type { JukeAction, JukeCommand, JukeView, SharedTrack } from "./jukebox.ts";
+import type { JukeAction, JukeCommand, JukeView, SavedQueue, SharedTrack } from "./jukebox.ts";
 import type { Page, Sessions, SessionTransport } from "./transport.ts";
 
 type Rights = Pick<JukeView, "admin" | "manage" | "guard">;
@@ -9,9 +9,22 @@ export class SessionQueue {
 	#queue: SharedTrack[] = [];
 	#index = -1;
 	readonly audio: SessionTransport;
-	constructor(session: string, sessions: Sessions, allowViewers: boolean) {
+	readonly commit?: (next: SavedQueue) => boolean;
+	constructor(
+		session: string,
+		sessions: Sessions,
+		allowViewers: boolean,
+		saved?: SavedQueue,
+		commit?: (next: SavedQueue) => boolean,
+	) {
+		this.commit = commit;
 		this.allowViewers = allowViewers;
+		if (saved) {
+			this.#queue = saved.queue;
+			this.#index = saved.index;
+		}
 		const audio = sessions.open(session, {
+			resume: saved && { pos: saved.pos, rate: saved.rate },
 			current: () => {
 				const t = this.#queue[this.#index];
 				if (t) return { key: `${t.insertedAt}:${t.key}`, duration: t.duration };
@@ -23,6 +36,10 @@ export class SessionQueue {
 		});
 		if (!audio) throw new Error("Session audio unavailable");
 		this.audio = audio;
+	}
+	snapshot(now: number) {
+		const clock = this.audio.snapshot(now);
+		if (clock) return { ...clock, queue: this.#queue, index: this.#index };
 	}
 	view(page: Page, rights: Rights): JukeView {
 		return {
@@ -53,9 +70,21 @@ export class SessionQueue {
 		if (ok) page.seq = c.seq;
 		return ok;
 	}
+	#edit(queue: SharedTrack[], fallback: number, now: number, replace = false) {
+		const clock = this.audio.snapshot(now);
+		if (!clock) return false;
+		const prior = queue.indexOf(this.#queue[this.#index]);
+		const index = prior >= 0 ? prior : Math.min(fallback, queue.length - 1);
+		const pos = prior >= 0 ? clock.pos : 0;
+		if (this.commit && !this.commit({ queue, index, pos, rate: clock.rate })) return false;
+		this.#queue = queue;
+		this.#index = index;
+		this.revision++;
+		return prior >= 0 || this.audio.change(now, replace || !queue.length);
+	}
 	#manage(c: JukeCommand, now: number) {
 		const { op, index, to, tracks } = c;
-		const current = this.#queue[this.#index];
+
 		switch (op) {
 			case "stop":
 			case "reset":
@@ -65,10 +94,7 @@ export class SessionQueue {
 			case "rate":
 				return this.shared({ op, pos: c.pos, rate: c.rate }, now);
 			case "clear":
-				this.#queue = [];
-				this.#index = -1;
-				this.revision++;
-				return this.audio.change(now, true);
+				return this.#edit([], 0, now);
 			case "select":
 				return index !== undefined && this.#select(index) && this.audio.change(now);
 			case "replace":
@@ -84,11 +110,11 @@ export class SessionQueue {
 					return false;
 				const keys = prior.map((t) => t.key).concat(tracks.map((t) => t.key));
 				if (new Set(keys).size !== keys.length) return false;
-				const insertedAt = ++this.revision;
-				this.#queue = prior.concat(tracks.map((t) => ({ ...t, insertedAt })));
-				if (prior.length) return true;
-				this.#index = selected;
-				return this.audio.change(now, op === "replace");
+				const insertedAt = this.revision + 1;
+				const queue = prior.concat(
+					tracks.map(({ key, title, duration }) => ({ key, title, duration, insertedAt })),
+				);
+				return this.#edit(queue, selected, now, op === "replace");
 			}
 			case "remove":
 			case "move": {
@@ -97,12 +123,7 @@ export class SessionQueue {
 				const queue = this.#queue.slice();
 				const [entry] = queue.splice(index, 1);
 				if (op === "move") queue.splice(to!, 0, entry);
-				this.#queue = queue;
-				this.revision++;
-				this.#index = queue.indexOf(current);
-				if (this.#index >= 0) return true;
-				this.#index = Math.min(index, queue.length - 1);
-				return this.audio.change(now, !queue.length);
+				return this.#edit(queue, index, now);
 			}
 			default:
 				return false;
