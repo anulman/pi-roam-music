@@ -194,24 +194,37 @@ export class Player {
 	positionOf(view: JukeView, now: number) {
 		return this.#binding?.driver.position?.(view, view.queue[view.index]?.duration ?? 0, now) ?? view.pos;
 	}
-	join(session: SessionId, view: JukeView) {
+	join(session: SessionId, view: JukeView, prior?: Listening) {
 		const initial = selection(view);
 		const pairs = this.pairs(session);
 		const track = pairs.resolve(view.queue[view.index], this.library);
 		if (
-			this.listener ||
+			this.listener !== prior ||
+			prior?.session === session ||
 			!this.available ||
-			!this.#driver ||
-			!initial ||
+			!this.#driver?.listen ||
+			!initial?.lease ||
+			!initial.guard ||
+			!initial.barrier ||
+			(initial.duration > 0 && initial.pos >= initial.duration) ||
 			!track ||
 			!this.playable(track) ||
 			this.refreshing
 		)
 			return false;
-		const output = this.#driver.listen?.(initial);
-		if (!output) return false;
-		this.checkpoint();
-		this.#reset();
+		if (prior) this.#reset();
+		const output = this.#driver?.listen?.(initial);
+		if (!output) {
+			if (prior) {
+				this.jukeboxError = "Playback paused. Check the output and tap Play here to join.";
+				this.#notify();
+			}
+			return false;
+		}
+		if (!prior) {
+			this.checkpoint();
+			this.#reset();
+		}
 		this.jukeboxError = "";
 		this.listener = { session, pairs, output };
 		this.#notify();
@@ -220,9 +233,9 @@ export class Player {
 	follow(listener: Listening, view: JukeView, now: number) {
 		if (listener !== this.listener || !this.available) return;
 		const selected = selection(view);
-		const reconnecting = listener.output.resumable && !listener.output.active;
+		const changed = listener.output.active ? "" : "Session changed. Play here to join again.";
 		const track = listener.pairs.resolve(view.queue[view.index], this.library);
-		if (!selected) return this.leave(listener);
+		if (!selected) return this.leave(listener, changed);
 		if (!track || !this.playable(track))
 			return this.leave(listener, "Pair this track with a playable local file to listen.");
 		return listener.output.advance(selected, now, {
@@ -232,8 +245,7 @@ export class Player {
 				this.#shared = source(track, this.#permission);
 				return this.#driver?.dispatch({ type: "play", selection: { current: this.#shared.item }, offset }) ?? false;
 			},
-			leave: (message) =>
-				this.leave(listener, message ?? (reconnecting ? "Session changed. Play here to join again." : "")),
+			leave: (message) => this.leave(listener, message ?? changed),
 		});
 	}
 	leave(listener: Listening, message = ""): undefined {
