@@ -6,5 +6,5 @@ export const output = Object.freeze({
 export const provider = Object.freeze({
 	id: "git-pi-roam-voice-qh6hfixjg3hei",
 	url: "https://github.com/anulman/pi-roam-voice",
-	commit: "65f0cd98915cddf02cc614ae7d7bc93a4eb50af3",
+	commit: "c1b7f1048d1fb2b79374954d6feaeaa09e20f55f",
 });

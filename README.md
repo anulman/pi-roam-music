@@ -14,7 +14,7 @@ Install [Audio](https://github.com/anulman/pi-roam-audio) to stream tracks from 
 
 ```text
 https://github.com/anulman/pi-roam-audio@e3da9b43cbad6884dfd3f6c7ab4cabf228c8376e
-https://github.com/anulman/pi-roam-voice@65f0cd98915cddf02cc614ae7d7bc93a4eb50af3
+https://github.com/anulman/pi-roam-voice@c1b7f1048d1fb2b79374954d6feaeaa09e20f55f
 ```
 
 For Music use `https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA` with the exact commit you reviewed. When Audio is absent, you can still play a selected local file manually in the foreground. Music does not switch to a second player if Audio is disabled, incompatible or disconnected. Installing a plugin grants it access to your Pi. Wait until calls are idle because plugin changes can disconnect open pages.
