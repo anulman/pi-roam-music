@@ -135,6 +135,24 @@ export class Player {
 			return;
 		}
 		this.#binding = { person, driver };
+		const ready = (id: string) =>
+			!!this.track &&
+			this.available &&
+			!this.#window &&
+			this.phase === "paused" &&
+			this.#journal?.resume(this.queue) === id;
+		driver.devices?.attachResume?.(
+			{
+				subscribe: this.subscribe,
+				playing: () => {
+					const id = this.#journal?.resume(this.queue);
+					return id && this.available && this.phase === "playing" ? { id, agent: this.#agent } : undefined;
+				},
+				ready,
+				play: (id) => ready(id) && this.#start(false),
+			},
+			grant.signal,
+		);
 		const end = () => {
 			if (this.#binding?.driver !== driver) return;
 			this.#binding = undefined;

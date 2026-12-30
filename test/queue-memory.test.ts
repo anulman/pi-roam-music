@@ -153,3 +153,22 @@ test("a restored cue can resume after the output first refused it", () => {
 	assert.equal(player.queue.current, saved.cue);
 	assert.equal(output.state.position, saved.seconds);
 });
+
+test("reload marker follows only the same saved cue, not another occurrence or a later Pause", () => {
+	const q = new Queue();
+	const a = make("A");
+	q.restore([a, a], 0);
+	const journal = new QueueJournal({ write: async () => true }, q, 0, () => {});
+	journal.checkpoint(q, 1);
+	const first = journal.resume(q);
+	assert.ok(first);
+	assert(!first.includes(a.id));
+	journal.checkpoint(q, 5);
+	assert.equal(journal.resume(q), first);
+	q.cue(1);
+	assert.equal(journal.resume(q), undefined);
+	journal.checkpoint(q, 0);
+	assert.notEqual(journal.resume(q), first);
+	q.invalidate();
+	assert.equal(journal.resume(q), undefined);
+});

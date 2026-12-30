@@ -5,7 +5,7 @@ const identities = new WeakMap<Track, string>();
 export function identify(track: Track, key: string) {
 	identities.set(track, key);
 }
-export type SavedQueue = { items: string[]; cue: number; seconds: number };
+export type SavedQueue = { items: string[]; cue: number; seconds: number; resume?: string };
 export function snapshot(queue: Queue, seconds: number): SavedQueue {
 	const items = queue.entries.map((t) => {
 		const key = identities.get(t);
@@ -47,6 +47,10 @@ export function restoreQueue(saved: SavedQueue, tracks: readonly Track[]) {
 }
 export type QueueStore = { initial?: SavedQueue; write: (next: SavedQueue) => Promise<boolean> };
 export class QueueJournal {
+	#resume?: string;
+	resume(queue: Queue) {
+		return !this.#failed && this.#revision === queue.revision ? this.#resume : undefined;
+	}
 	#revision: number;
 	#seconds: number;
 	#store: QueueStore;
@@ -56,6 +60,7 @@ export class QueueJournal {
 	#failed = false;
 	constructor(store: QueueStore, queue: Queue, seconds: number, notify: (message: string) => void) {
 		this.#store = store;
+		this.#resume = store.initial?.resume;
 		this.#revision = queue.revision;
 		this.#seconds = seconds;
 		this.#notify = notify;
@@ -64,10 +69,12 @@ export class QueueJournal {
 		if (this.#failed) return;
 		const time = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
 		if (!force && queue.revision === this.#revision && time === this.#seconds) return;
+		if (queue.revision !== this.#revision || !this.#resume) this.#resume = crypto.randomUUID();
 		this.#revision = queue.revision;
 		this.#seconds = time;
 		try {
 			this.#next = snapshot(queue, time);
+			if (queue.track) this.#next.resume = this.#resume;
 		} catch {
 			this.#next = undefined;
 			this.#failed = true;
