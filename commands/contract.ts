@@ -111,7 +111,7 @@ export const MusicPermissions = music.remote("permissions", {
 export const MusicReceiver = music.remote(
 	"receiver-v3",
 	{
-		version: 2,
+		version: 3,
 		params: { session: SessionId, conversation: ConversationKey, tab: handle },
 		hostAddress: () => Server(),
 		admission: obj({}),
@@ -121,18 +121,18 @@ export const MusicReceiver = music.remote(
 			enable: method(obj({}), bool()),
 			remember: method(Saved, bool()),
 			restore: method(Saved, bool()),
-			reply: method(obj({ id: handle, value: Reply }), bool()),
+			reply: method(obj({ id: handle, value: union([bool(), Reply]) }), bool()),
 		},
 	},
 	{ linger: false },
 );
 export const MusicSender = music.remote("sender-v3", {
-	version: 1,
+	version: 2,
 	params: { conversation: ConversationKey },
 	hostAddress: () => Server(),
 	admission: obj({ session: SessionId }),
 	state: {},
-	methods: { dispatch: method(Control, bool()), request: method(Request, Reply) },
+	methods: { dispatch: method(Control, union([bool(), nul()])), request: method(Request, Reply) },
 });
 
 export const ACCESS_TOOL = "music_access";

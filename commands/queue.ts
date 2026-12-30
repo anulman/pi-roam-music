@@ -11,21 +11,21 @@ type Pending = {
 	command: Command;
 	taken: boolean;
 	until: number;
-	finish: (reply: Reply | boolean) => void;
+	finish: (reply?: Reply | boolean) => void;
 };
 type Channel = { allowed: () => boolean; notify: (id: string) => void; pending?: Pending; grant: Grant };
 
 function post(receiver: Channel, command: Command, signal?: AbortSignal) {
-	return new Promise<Reply | boolean>((resolve) => {
+	return new Promise<Reply | boolean | null>((resolve) => {
 		const id = crypto.randomUUID();
-		const cancel = () => finish(false);
+		const cancel = () => finish();
 		const timer = setTimeout(cancel, 4000);
-		function finish(value: Reply | boolean) {
+		function finish(value?: Reply | boolean) {
 			if (receiver.pending?.id !== id) return;
 			clearTimeout(timer);
 			signal?.removeEventListener("abort", cancel);
+			resolve(value ?? (receiver.pending.taken ? null : false));
 			delete receiver.pending;
-			resolve(value);
 		}
 		receiver.pending = { id, command, taken: false, until: performance.now() + 4000, finish };
 		signal?.addEventListener("abort", cancel, { once: true });
@@ -45,7 +45,7 @@ export function channels() {
 				const item = receiver.pending;
 				if (!item || item.id !== id) return;
 				if (!allowed() || performance.now() >= item.until) {
-					item.finish(false);
+					item.finish();
 					return;
 				}
 				return item;
@@ -55,19 +55,20 @@ export function channels() {
 					const item = pending(id);
 					if (!item || item.taken) return null;
 					item.taken = true;
-					if (!checkValue(Control, item.command)) item.finish(true);
 					return item.command;
 				},
-				reply(id: string, value: Reply) {
+				reply(id: string, value: Reply | boolean) {
 					const item = pending(id);
 					if (!item?.taken) return false;
-					item.finish(receiver.grant.project(item.command as Request, value));
+					const control = !checkValue(Control, item.command);
+					if (control !== (typeof value === "boolean")) return false;
+					item.finish(typeof value === "boolean" ? value : receiver.grant.project(item.command as Request, value));
 					return true;
 				},
 				close() {
 					if (active.get(key) !== receiver) return;
 					active.delete(key);
-					receiver.pending?.finish(false);
+					receiver.pending?.finish();
 				},
 			};
 		},
@@ -75,7 +76,8 @@ export function channels() {
 			const receiver = active.get(key);
 			if (!receiver?.allowed() || receiver.pending || signal?.aborted) return false;
 			if (command.query !== undefined && (command.cmd !== "play" || !command.query.trim())) return false;
-			return (await post(receiver, command, signal)) === true;
+			const receipt = await post(receiver, command, signal);
+			return typeof receipt === "boolean" ? receipt : null;
 		},
 		async request(key: string, command: Request, signal?: AbortSignal): Promise<Reply> {
 			const receiver = active.get(key);
@@ -85,7 +87,7 @@ export function channels() {
 			const prepared = receiver.grant.prepare(command);
 			if ("error" in prepared) return prepared;
 			const reply = await post(receiver, prepared, signal);
-			return typeof reply === "boolean" ? { error: "unconfirmed" } : reply;
+			return reply === null || typeof reply === "boolean" ? { error: "unconfirmed" } : reply;
 		},
 	};
 }

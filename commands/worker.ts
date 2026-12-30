@@ -56,7 +56,7 @@ export default defineFacet((host) => {
 		const tool = defineTool({
 			name: "speech_music",
 			description:
-				"Only on the person’s explicit request: control their opted-in music player in this conversation. Talk is an explicit stop for conversation, including while loading. Never send talk, pause, resume or play just because a participant speaks. A unique play query replaces the queue. Next and previous stay paused while paused. No library metadata is returned. Do not retry automatically.",
+				"Only on the person’s explicit request: control their opted-in music player in this conversation. Talk is an explicit stop for conversation, including while loading. Never send talk, pause, resume or play just because a participant speaks. A unique play query replaces the queue. Next and previous stay paused while paused. No library metadata is returned. Stay silent on success. Report errors only. Never retry automatically.",
 			parameters: Control,
 			direct: true,
 			callers: ["model"],
@@ -64,7 +64,7 @@ export default defineFacet((host) => {
 			replay: "unsafe",
 			execute: async (command, api, context) => {
 				const conversation = conversationKey(api.conversationId);
-				const sent = await chord(
+				const accepted = await chord(
 					async (ctx) => (await ctx.get(MusicSender, { conversation })).dispatch(command, ctx),
 					context,
 				);
@@ -72,9 +72,12 @@ export default defineFacet((host) => {
 					output: [
 						{
 							type: "text",
-							text: sent
-								? "Command delivered; playback not confirmed."
-								: "No delivery confirmed. If access is needed, use music_access to offer a permission card.",
+							text:
+								accepted === null
+									? "No response from the player. The command may have run. Do not retry."
+									: accepted
+										? "Player accepted the command. Do not announce success or ask about playback."
+										: "Command not accepted. Check the player and chat access. Do not retry.",
 						},
 					],
 				};

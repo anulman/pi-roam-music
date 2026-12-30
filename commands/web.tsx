@@ -360,7 +360,9 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 			}
 			const command = result.value;
 			if (!checkValue(Control, command)) {
-				setNote("accepted" in control(command) ? "" : "Command not available.");
+				const accepted = "accepted" in control(command);
+				setNote(accepted ? "" : "Command not available.");
+				void overlap((ctx) => active.reply({ id: pending, value: accepted }, ctx));
 				return;
 			}
 			const value = browserReply(command as Request, control(command));
