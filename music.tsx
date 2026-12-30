@@ -241,6 +241,7 @@ export function Mini({
 	const { player } = props;
 	useSyncExternalStore(player.subscribe, player.snapshot);
 	const popup = usePopup();
+	const trigger = useRef<HTMLButtonElement>(null);
 	const [expanded, expand] = useState(false);
 	const onOpenChange: typeof popup.onOpenChange = (next, details) => {
 		if (next && !popup.open) expand(!status);
@@ -252,12 +253,13 @@ export function Mini({
 	const note = (
 		<Popover.Root popup={{ ...popup, onOpenChange }}>
 			<Popover.Trigger
+				ref={trigger}
 				aria-label={status ?? `Music · ${state}`}
 				className={styles.note}
 				openOnHover={preview}
-				delay={150}
+				delay={0}
 				onFocus={(event) => {
-					if (preview && event.currentTarget.matches(":focus-visible")) onOpenChange(true);
+					if (!popup.open && preview && event.currentTarget.matches(":focus-visible")) onOpenChange(true);
 				}}
 				onClick={(event) => {
 					if (!preview && event.nativeEvent.isTrusted && !popup.open)
@@ -272,6 +274,9 @@ export function Mini({
 			<Popover.Portal>
 				<Popover.Positioner side={titleBar ? "bottom" : "top"} align="end" sideOffset={8}>
 					<Popover.Popup
+						onKeyDown={(event) => {
+							if (preview && event.key === "Escape") trigger.current?.focus();
+						}}
 						className={preview ? titleStyles.status : styles.mini}
 						initialFocus={preview ? false : undefined}
 						data-music-popup={preview ? undefined : ""}

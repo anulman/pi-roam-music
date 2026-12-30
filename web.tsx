@@ -70,10 +70,8 @@ export default defineFacet((host, self) => {
 		const page = usePageView();
 		const person = usePerson();
 		useSyncExternalStore(player.subscribe, player.snapshot);
-		const here =
-			page.kind === "target" && page.face.kind === "view" && page.target.kind === "workspace"
-				? page.path.at(-1)
-				: undefined;
+		const plain = page.kind === "target" && page.face.kind === "view";
+		const here = (plain || page.kind === "app") && page.target?.kind === "workspace" ? page.path.at(-1) : undefined;
 		const viewed = here?.present && here.kind === SessionWorkspace.name ? sessionOf(here.workspace) : undefined;
 		const listening = player.listener?.session;
 		const session = viewed ?? listening;
@@ -88,7 +86,7 @@ export default defineFacet((host, self) => {
 				person={person}
 				session={session}
 				icon={<Note />}
-				visible={!!viewed || !!status}
+				visible={(plain && !!viewed) || !!status}
 				titleBar
 				status={status}
 			>
