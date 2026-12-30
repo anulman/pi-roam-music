@@ -132,3 +132,24 @@ propTest(
 		assert.ok(!JSON.stringify(record).includes(original[0].id));
 	}),
 );
+
+test("a restored cue can resume after the output first refused it", () => {
+	const player = new Player();
+	const output = bind(player);
+	player.connect("owner", { remembered: true, name: "fixture", tracks: ["A", "B", "C"].map(make) }, 0, {
+		initial: saved,
+		async write() {
+			return true;
+		},
+	});
+	const dispatch = output.dispatch.bind(output);
+	output.dispatch = (cmd) => cmd.type !== "play" && dispatch(cmd);
+	assert.deepEqual(player.control({ cmd: "resume" }), { error: "unavailable" });
+	output.dispatch = dispatch;
+	output.state.prepared = true;
+	output.report("idle");
+	assert.equal(output.items, undefined);
+	assert.deepEqual(player.control({ cmd: "resume" }), { accepted: true });
+	assert.equal(player.queue.current, saved.cue);
+	assert.equal(output.state.position, saved.seconds);
+});
