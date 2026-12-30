@@ -7,7 +7,7 @@ export function authorizePlayCard(player: Player, devices: ClientDevices, scope:
 	const offer = (target: DeviceScope) => {
 		if (scope.session !== target.session || scope.conversation !== target.conversation || !allowed()) return;
 		const { queue, phase, generation, seekToken } = player;
-		if (!queue.entries.length || phase === "playing" || phase === "loading") return;
+		if (!queue.entries.length || phase === "playing" || phase === "loading" || phase === "buffering") return;
 		const revision = queue.revision;
 		let used = false;
 		return (event: Event) => {

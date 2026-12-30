@@ -111,7 +111,7 @@ function Controls({ player }: { player: Player }) {
 			</button>
 		);
 	}
-	const active = player.phase === "playing" || player.phase === "loading";
+	const active = player.phase === "playing" || player.phase === "loading" || player.phase === "buffering";
 	return (
 		<>
 			{active ? (
@@ -151,8 +151,13 @@ export function Mini({
 	const popup = usePopup();
 	if (!visible && !popup.open) return null;
 	const devices = player.devices();
-	const active = player.phase === "playing" && !player.waitingForOutput;
-	const state = active ? "Playing" : player.phase === "loading" ? "Loading" : player.track ? "Paused" : "Idle";
+	const phase = player.phase;
+	const indicator = phase === "buffering" || phase === "playing" ? phase : "idle";
+	const state = {
+		buffering: "Buffering",
+		playing: "Playing",
+		idle: phase === "loading" ? "Loading" : player.track ? "Paused" : "Idle",
+	}[indicator];
 	const { entries, revision } = player.queue;
 	const count = entries.length;
 	return (
@@ -163,7 +168,7 @@ export function Mini({
 				onClick={(e) => {
 					if (e.nativeEvent.isTrusted && !popup.open) void devices?.prepare(e.nativeEvent);
 				}}
-				data-music-toggle={active ? "playing" : "idle"}
+				data-music-toggle={indicator}
 			>
 				{icon}
 			</Popover.Trigger>
@@ -175,7 +180,7 @@ export function Mini({
 						</Popover.Title>
 						<NowPlaying player={player} />
 						{player.error && <span className={styles.reason}>{player.error}</span>}
-						{player.loading && <small>{player.loading}</small>}
+						{player.loading && <output>{player.loading}</output>}
 						<div className={styles.actions}>
 							<Controls player={player} />
 							<button

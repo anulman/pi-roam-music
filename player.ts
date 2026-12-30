@@ -10,7 +10,7 @@ import { Queue } from "./queue.ts";
 import { QueueJournal, type QueueStore, restoreQueue } from "./queue-memory.ts";
 import { WindowedQueue } from "./selection.ts";
 
-type Phase = "idle" | "loading" | "playing" | "paused" | "talking" | "error";
+type Phase = "idle" | "buffering" | "loading" | "playing" | "paused" | "talking" | "error";
 type Result = Reply | { accepted: true };
 
 export const audioRequired = "Install or enable the matching Pi Roam Audio plugin first. See Music’s install guide.";
@@ -54,6 +54,11 @@ export class Player {
 			return this.available && current?.id === id && (current.phase === "playing" || current.phase === "loading");
 		},
 	};
+	#revalidate() {
+		const active = this.#active;
+		if (this.available && active?.id && active.reason === "network") this.#driver?.continueAfterGap?.(active.id);
+		this.#notify();
+	}
 	transport(connected: boolean) {
 		if (this.#offline === !connected) return;
 		this.#offline = !connected;
@@ -68,7 +73,7 @@ export class Player {
 				else this.#reset();
 			}
 		}
-		this.#notify();
+		this.#revalidate();
 	}
 	guard(value: string) {
 		this.#guard = value;
@@ -80,7 +85,7 @@ export class Player {
 		if (epoch !== this.#epoch || !this.#checking) return;
 		this.#checking = undefined;
 		if (!ok) this.#reset();
-		this.#notify();
+		this.#revalidate();
 	}
 	confirmAccess(epoch: number, scope: object) {
 		if (epoch !== this.#epoch) return;
@@ -88,7 +93,7 @@ export class Player {
 		this.#scope = scope;
 		if (this.#pending) {
 			this.#pending = false;
-			this.#notify();
+			this.#revalidate();
 		}
 	}
 	#restore?: { person: string; signal: AbortSignal };
@@ -192,7 +197,7 @@ export class Player {
 			if (driver.continuity?.state === "held") this.transport(false);
 			if (driver.continuity?.state === "closed") end();
 			if (driver.continuity?.state === "live") this.#configure();
-			this.#notify();
+			this.#revalidate();
 		});
 		if (unsubscribe) grant.signal.addEventListener("abort", unsubscribe, { once: true });
 		driver.signal.addEventListener("abort", end, { once: true, signal: grant.signal });
@@ -271,11 +276,14 @@ export class Player {
 	get phase(): Phase {
 		if (!this.track) return this.refreshing && !this.library?.tracks.length ? "loading" : "idle";
 		if (this.#message) return "error";
-		const phase = this.#active?.phase;
+		const active = this.#active;
+		if (active?.phase === "playing" && active.reason === "network") return "buffering";
+		const phase = active?.phase;
 		if (phase === "loading" || phase === "playing" || phase === "error") return phase;
 		return this.#talk ? "talking" : "paused";
 	}
 	get loading() {
+		if (this.phase === "buffering") return "Buffering…";
 		if (this.phase !== "loading") return "";
 		switch (this.#active?.reason) {
 			case "opening":

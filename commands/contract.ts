@@ -80,7 +80,7 @@ const summary = {
 	revision,
 	total: offset,
 	current: int({ min: -1, max: 1_000_000 }),
-	phase: oneOf("idle", "loading", "playing", "paused", "talking", "error"),
+	phase: oneOf("idle", "buffering", "loading", "playing", "paused", "talking", "error"),
 };
 export const BrowseReply = obj({
 	total: offset,

@@ -11,7 +11,7 @@ https://github.com/anulman/pi-roam-audio@e24628cd25b61ed2d6e7bac14b52636cfebf159
 https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA
 ```
 
-Roam can offer to enable a dependency. It does not install Audio for you. If playback is unavailable, check that both plugins are enabled and match these sources, then reload. A matching plugin name alone does not grant access. Music never starts a second player. You can still manage sources, edit the queue and revoke access while Music is running without an Audio connection. After reconnecting, press **Play** to restart playback.
+Roam can offer to enable a dependency. It does not install Audio for you. If playback is unavailable, check that both plugins are enabled and match these sources, then reload. A matching plugin name alone does not grant access. Music never starts a second player. You can still manage sources, edit the queue and revoke access while Music is running without an Audio connection. After enabling Audio, press **Play** to restart playback.
 
 If an administrator makes Music required, Roam also requires Audio. Install Audio before enforcing that policy. A missing required plugin can prevent startup.
 
@@ -87,7 +87,9 @@ On a single-person Pi, connect a library and return to a trusted chat. Ask for m
 
 By default this lasts only for the current visit. With a remembered Dropbox library you can first check **Remember for this chat and Dropbox connection on this browser**. One saved chat per browser profile and person. Restore requires the same Pi, person, browser profile, session, conversation and Dropbox authorization. It does not issue searches, replay commands or start playback. A second person on the Pi disables agent access. Only one tab can control a conversation and only one conversation can control a tab at a time.
 
-If the page loses its connection to Pi, chat control ends. A muted Voice session may keep an existing player paused in this tab. Track reads stop during the gap. Remembered Dropbox playback needs the same uninterrupted library authorization, and an agent-started track also needs the same chat grant. Reconnecting never presses Play. On reconnect, Music rechecks remembered access before accepting new commands. A one-visit grant does not reconnect. If the player did not reply, the command may still have run. Check the current track and queue before asking again.
+If the page briefly loses its connection to Pi, track reads stop. Music can continue on the same player after reconnecting and checking access. While Roam shows **Buffering**, the lock screen may still show Pause or an advancing clock because it has no buffering state. Check Roam for current status. **Pause** cancels automatic continuation. If playback stays paused, choose **Play**.
+
+Remembered Dropbox playback needs the same uninterrupted library authorization, and an agent-started track also needs the same chat grant. Reconnecting never presses Play. On reconnect, Music rechecks remembered access before accepting new commands. A one-visit grant does not reconnect. If the player did not reply, the command may still have run. Check the current track and queue before asking again.
 
 Open the music note and select **Revoke music access** or **Revoke remembered music access**. Saved access can be revoked there even without a connected library. This ends sharing, agent control and agent-started playback. It does not disconnect Dropbox or erase the queue. To stop playback and clear the queue, disconnect. Revoke cannot remove messages already sent. If revocation cannot be confirmed, close other tabs and check the connection to Pi.
 

@@ -80,6 +80,7 @@ export interface Driver extends EventTarget {
 	readonly signal: AbortSignal;
 	supports?(mime: string, source: "blob" | "range"): boolean;
 	snapshot(): Snapshot;
+	continueAfterGap?(id: string): void;
 	dispatch(command: DriverCommand): boolean;
 }
 export interface DriverPort {
