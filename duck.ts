@@ -3,8 +3,6 @@ const hold = 350;
 
 export class SpeechPolicy {
 	available = false;
-	#speaking = false;
-	enabled = false;
 	quiet = false;
 	#release?: ReturnType<typeof setTimeout>;
 	#notify: () => void;
@@ -13,15 +11,11 @@ export class SpeechPolicy {
 	}
 	activity(value: VoiceActivity | undefined) {
 		this.available = typeof value?.userSpeaking === "boolean" && typeof value.agentSpeaking === "boolean";
-		this.#speaking = this.available && !!(value?.userSpeaking || value?.agentSpeaking);
-		this.configure(this.enabled);
-	}
-	configure(enable: boolean) {
-		this.enabled = enable && this.available;
-		if (!this.enabled || this.#speaking) {
+		const speaking = this.available && !!(value?.userSpeaking || value?.agentSpeaking);
+		if (!this.available || speaking) {
 			clearTimeout(this.#release);
 			this.#release = undefined;
-			this.quiet = this.enabled && this.#speaking;
+			this.quiet = speaking;
 		} else if (this.quiet && !this.#release)
 			this.#release = setTimeout(() => {
 				this.#release = undefined;

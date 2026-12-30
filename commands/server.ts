@@ -25,8 +25,7 @@ import { AudioSource } from "../output-registry.ts";
 import { music, remembered } from "../plugin.ts";
 import { Grant } from "./access.ts";
 import { libraryId } from "./consent.ts";
-import { DuckRequest, MusicPermissions, MusicReceiver, MusicSender, type Saved, SharedRequest } from "./contract.ts";
-import { settingRequest } from "./duck-request.ts";
+import { MusicPermissions, MusicReceiver, MusicSender, type Saved } from "./contract.ts";
 import { channels, personal } from "./queue.ts";
 
 const ChatGuard = music.local("chat-guard", {
@@ -149,42 +148,6 @@ export default defineFacet((host, self) => {
 		);
 		watch.on(people, ({ value }) => db.value.reconcile(value));
 	});
-	for (const [contract, setting] of [
-		[DuckRequest, "duck"],
-		[SharedRequest, "shared-output"],
-	] as const)
-		host.serve(
-			contract,
-			(_params, who, _access, self) => {
-				if (who.kind !== "person") throw forbidden("Personal settings only");
-				const preference = self.get(MyPreferences, { key: remembered.name }).current;
-				const people = self.get(RolePersons, { workspace: PI_WORKSPACE }).persons;
-				const runtime = self.registry(ServerRuntime);
-				function request(library: string) {
-					if (
-						who.kind !== "person" ||
-						!personal(people.value, who.person) ||
-						libraryId(readPreferenceValue(remembered, preference.value)) !== library
-					)
-						return;
-					return settingRequest(runtime.value.dataDir, who.person, setting);
-				}
-				return {
-					pending: async ({ library }) => request(library)?.id ?? null,
-					confirm: async ({ library, id, saved, enabled }) => {
-						const pending = request(library);
-						if (!pending || pending.id !== id) return false;
-						try {
-							pending.confirm(saved, enabled);
-							return true;
-						} catch {
-							return false;
-						}
-					},
-				};
-			},
-			{ admit: (_params, who) => constant(who.kind === "person" ? allow({}) : deny("Personal settings only")) },
-		);
 	host.serve(
 		MusicPermissions,
 		(_params, principal) => {

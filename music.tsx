@@ -4,7 +4,7 @@ import { openModalRoute } from "@earendil-works/pi-roam/v1/web/kit";
 import { type ReactNode, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { filterTracks, type Search } from "./discovery.ts";
 import { local } from "./local.ts";
-import { LockScreen, NowPlaying } from "./now-playing.tsx";
+import { NowPlaying } from "./now-playing.tsx";
 import { OutputPicker } from "./output-picker.tsx";
 import styles from "./player.module.css";
 import type { Player } from "./player.ts";
@@ -12,7 +12,6 @@ import type { Provider, SourceProps, Track } from "./provider.ts";
 import { RememberContext } from "./providers/cloud/remember.tsx";
 import { batchLimit } from "./queue.ts";
 import { readTags } from "./tags.ts";
-import { VoiceStatus } from "./voice-status.tsx";
 
 function Files({ connect }: SourceProps) {
 	const input = useRef<HTMLInputElement>(null);
@@ -244,7 +243,6 @@ export function Music({
 						else player.connect(person, source, generation);
 					}}
 				/>
-				<VoiceStatus player={player} person={person} />
 			</div>
 		);
 	if (!player.belongsTo(person)) return null;
@@ -253,7 +251,6 @@ export function Music({
 			<section className={styles.panel} data-music="empty">
 				{access}
 				<h3>{library.name} connected</h3>
-				<VoiceStatus player={player} person={person} />
 				<small>Add audio files to the Dropbox app folder, then refresh.</small>
 				<output>{player.error}</output>
 				<button
@@ -303,8 +300,6 @@ export function Music({
 					{player.refreshMessage && <output>{player.refreshMessage}</output>}
 				</>
 			)}
-			<VoiceStatus player={player} person={person} />
-			<LockScreen person={person} />
 			{access}
 			<Catalog player={player} tracks={library.tracks} />
 			{saved}

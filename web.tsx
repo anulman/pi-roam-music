@@ -8,9 +8,7 @@ import { libraryId } from "./commands/consent.ts";
 import { AccessPanel, AccessSettings, CommandControls } from "./commands/web.tsx";
 import { inspect } from "./debug-web.ts";
 import type { VoiceActivity } from "./duck.ts";
-import { useDucking, useRequestedSettings, useSharedOutput } from "./duck-setting.ts";
 import { Mini, Music } from "./music.tsx";
-import { LockPolicy } from "./now-playing.tsx";
 import { output, provider } from "./output-pins.ts";
 import { AudioClients, AudioSource, Inbox, serveInbox } from "./output-registry.ts";
 
@@ -146,10 +144,6 @@ export default defineFacet((host, self) => {
 		}, [id]);
 		return id;
 	}
-	pageHold(self, function NowPlayingSession() {
-		const person = usePerson();
-		return person ? <LockPolicy key={person} player={player} person={person} /> : null;
-	});
 	function Settings() {
 		const person = usePerson();
 		return person ? <Editor key={person} person={person} /> : null;
@@ -157,11 +151,6 @@ export default defineFacet((host, self) => {
 	function Editor({ person }: { person: string }) {
 		const state = useMemory(memory, person);
 		useSyncExternalStore(player.subscribe, player.snapshot);
-		useRequestedSettings(
-			player,
-			person,
-			player.library?.remembered && memory.person === person ? libraryId(memory.value) : undefined,
-		);
 		return (
 			<RememberContext.Provider value={state}>
 				<Music
@@ -180,15 +169,8 @@ export default defineFacet((host, self) => {
 	function StripFor({ person, where }: { person: string; where: ComposerButtonProps["where"] }) {
 		useMemory(memory, person);
 		const connected = useRegistry(PageConnection) === "connected";
-		const ducking = useDucking(player, person);
-		useSharedOutput(player, person);
-
-		useRequestedSettings(
-			player,
-			person,
-			player.library?.remembered && memory.person === person ? libraryId(memory.value) : undefined,
-		);
-		if (!ducking.ready || !person || !player.belongsTo(person) || !player.library?.tracks.length) return null;
+		useSyncExternalStore(player.subscribe, player.snapshot);
+		if (!player.belongsTo(person) || !player.library?.tracks.length) return null;
 		return (
 			<>
 				<Mini player={player} person={person} icon={<Note />} />

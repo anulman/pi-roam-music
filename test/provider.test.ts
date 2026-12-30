@@ -135,18 +135,17 @@ test("agent grant loss closes every adjacent occurrence; manual starts survive i
 	assert.equal(p.phase, "paused");
 });
 
-test("same-person library reconnect preserves the page lock preference but never starts music", () => {
-	for (const lock of [true, false]) {
-		const p = new Player();
-		const out = bind(p);
-		p.configureLock("owner", lock);
-		p.connect("owner", sample(), 0);
-		p.disconnect();
-		p.connect("owner", sample(), p.generation);
+test("lock controls and shared playback follow the bound library without starting music", () => {
+	const p = new Player();
+	const out = bind(p);
+	for (const person of ["owner", "other", "owner"]) {
+		p.connect(person, sample(), p.generation);
 		const policy = out.commands.at(-1);
 		assert.ok(policy?.type === "configure");
-		assert.equal(policy.lock, lock);
+		assert.equal(policy.lock, person === "owner");
+		assert.equal(policy.shared, person === "owner");
 		assert.equal(out.items, undefined);
+		p.disconnect();
 	}
 });
 

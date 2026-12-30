@@ -1,6 +1,4 @@
-import { bool } from "@earendil-works/pi-roam/v1";
-import { plugin, slotOf, useHost } from "@earendil-works/pi-roam/v1/web";
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useRef, useState } from "react";
 
 import styles from "./player.module.css";
 import type { Player } from "./player.ts";
@@ -68,53 +66,4 @@ export function NowPlaying({ player, compact = false }: { player: Player; compac
 			</div>
 		</div>
 	);
-}
-const setting = plugin("anulman.music").pageSlot<boolean>("lock-screen", {
-	initial: true,
-	stored: { version: 1, schema: bool() },
-});
-function useLock(person: string) {
-	const host = useHost();
-	const slot = useMemo(() => slotOf(host, setting, person), [host, person]);
-	const ready = useSyncExternalStore(slot.subscribe, slot.ready);
-	const on = useSyncExternalStore(slot.subscribe, slot.read);
-	return { slot, ready, on };
-}
-export function LockScreen({ person }: { person: string }) {
-	const { slot, ready, on } = useLock(person);
-	const [unsaved, setUnsaved] = useState(false);
-	if (!("mediaSession" in navigator) || typeof MediaMetadata !== "function") return null;
-	return (
-		<section>
-			<button
-				type="button"
-				role="switch"
-				aria-checked={ready && on}
-				disabled={!ready}
-				data-lock-screen
-				onClick={() => setUnsaved(!slot.set(!on))}
-			>
-				Lock screen controls · {!ready ? "Checking…" : on ? "On" : "Off"}
-			</button>
-			<small>
-				{on
-					? "Turn off to hide Music’s track details from the lock screen and connected displays."
-					: "Music won’t send track details to this device’s media controls."}
-				{unsaved && " Not saved in this browser."}
-			</small>
-		</section>
-	);
-}
-export function LockPolicy({ person, player }: { person: string; player: Player }) {
-	const { slot } = useLock(person);
-	useLayoutEffect(() => {
-		const sync = () => player.configureLock(person, slot.ready() && slot.read());
-		const remove = slot.subscribe(sync);
-		sync();
-		return () => {
-			remove();
-			player.configureLock(person, false);
-		};
-	}, [slot, person, player]);
-	return null;
 }

@@ -3,7 +3,7 @@ import test from "node:test";
 import { Player } from "../player.ts";
 import { bind } from "./fixture.ts";
 
-test("without a library, Voice opt-in never grants Music a shared output", () => {
+test("without a library, Voice is prepared without granting Music a shared output", () => {
 	const player = new Player();
 	const output = bind(player);
 	const assertLast = (solo: boolean, shared: boolean) => {
@@ -12,13 +12,14 @@ test("without a library, Voice opt-in never grants Music a shared output", () =>
 		assert.equal(!!last.idleVoice, solo);
 		assert.equal(last.shared, shared);
 	};
-	assertLast(false, false);
-	player.configureShared("owner", true);
 	assertLast(true, false);
-	player.configureShared("owner", false);
-	assertLast(false, false);
 	player.beginRestore("owner", new AbortController().signal);
-	player.configureShared("owner", true);
 	assertLast(false, true);
+	player.cancelRestore();
+	assertLast(true, false);
+	player.beginRestore("other", new AbortController().signal);
+	assertLast(false, false);
 	player.disconnect();
+	assertLast(true, false);
+	assert.equal(output.items, undefined);
 });

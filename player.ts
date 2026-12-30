@@ -17,8 +17,7 @@ export class Player {
 	library?: Library;
 	queue = new Queue();
 	queueMessage = "";
-	sharedUnsaved = false;
-	duckUnsaved = false;
+
 	readonly speech = new SpeechPolicy(() => {
 		this.#configure();
 		this.#notify();
@@ -86,8 +85,7 @@ export class Player {
 	}
 	#restore?: { person: string; signal: AbortSignal };
 	#binding?: { person: string; driver: Driver };
-	#opted = false;
-	#lock = false;
+
 	#window?: WindowedQueue;
 	#token = 0;
 	#absent = false;
@@ -136,7 +134,6 @@ export class Player {
 		const end = () => {
 			if (this.#binding?.driver !== driver) return;
 			this.#binding = undefined;
-			this.#opted = false;
 			this.#reset(false);
 			grant.abort();
 			this.#notify();
@@ -203,38 +200,19 @@ export class Player {
 		const restoring = this.#restore?.person === pair.person && !this.#restore.signal.aborted;
 		pair.driver.dispatch({
 			type: "configure",
-			shared: this.#opted && (allowed || restoring),
-			...(this.#opted && !this.library && !restoring && !allowed ? { idleVoice: true } : {}),
+			shared: allowed || restoring,
+			...(!this.library && !this.#restore ? { idleVoice: true } : {}),
 			ranges: restoring || (allowed && this.library?.ranges === true),
-			duck: allowed && this.speech.enabled,
-			quiet: this.speech.quiet,
-			lock: allowed && this.#lock,
+			duck: allowed && this.speech.available,
+			quiet: allowed && this.speech.quiet,
+			lock: allowed,
 		});
-	}
-	get sharedReady() {
-		return this.#driver?.snapshot().prepared === true;
 	}
 	get playbackGain() {
 		return this.phase === "playing" ? this.#active?.gain : undefined;
 	}
-	get sharedPlaying() {
-		return this.sharedReady && this.phase === "playing";
-	}
 	get waitingForOutput() {
 		return this.#active?.phase === "suspended";
-	}
-	configureLock(person: string, enabled: boolean) {
-		if (this.#owner && this.#owner !== person) return;
-		this.#lock = enabled;
-		this.#configure();
-	}
-	configureShared(person: string, enabled: boolean) {
-		if (this.#binding?.person !== person) return;
-		this.#opted = enabled;
-		this.#configure();
-	}
-	configureDucking(person: string, enabled: boolean) {
-		if (this.belongsTo(person) && this.speech.enabled !== enabled) this.speech.configure(enabled);
 	}
 	beginRestore(person: string, signal: AbortSignal) {
 		if (this.library || signal.aborted) return;
@@ -427,16 +405,13 @@ export class Player {
 		this.#generation++;
 		this.#reset();
 		this.#restore = undefined;
-		this.#opted = false;
-		this.sharedUnsaved = false;
-		this.duckUnsaved = false;
 		const previous = this.library;
 		this.library = undefined;
 		this.#owner = undefined;
 		this.refreshing = false;
 		this.refreshMessage = "";
 		this.queue = new Queue();
-		this.speech.configure(false);
+		this.#configure();
 		previous?.dispose?.();
 		this.#notify();
 	};

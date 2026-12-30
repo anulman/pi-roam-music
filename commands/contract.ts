@@ -99,21 +99,6 @@ export const Reply = union([failure, BrowseReply, EditReply, InspectReply]);
 export type Reply = Static<typeof Reply>;
 export const Saved = obj({ id: handle, browser: handle, library: handle });
 export type Saved = Static<typeof Saved>;
-function settingRequest(name: "duck-request" | "shared-output-request") {
-	return music.remote(name, {
-		version: 1,
-		params: {},
-		hostAddress: () => Server(),
-		admission: obj({}),
-		state: {},
-		methods: {
-			pending: method(obj({ library: handle }), union([nul(), handle])),
-			confirm: method(obj({ library: handle, id: handle, saved: bool(), enabled: bool() }), bool()),
-		},
-	});
-}
-export const DuckRequest = settingRequest("duck-request");
-export const SharedRequest = settingRequest("shared-output-request");
 export const MusicPermissions = music.remote("permissions", {
 	version: 1,
 	params: {},

@@ -1,7 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import test from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
@@ -158,32 +155,9 @@ test("Music in Roam preferences", { timeout: 180000 }, async () => {
 		});
 		const named = (name) =>
 			`Array.from(document.querySelectorAll('button')).find(b=>b.textContent===${JSON.stringify(name)})`;
-		const request = join(server.dataDir, "server", "anulman.music-duck-on.json");
-		const id = randomUUID();
-		const receipt = `${request}.${id}.receipt`;
-		const issue = (person) =>
-			writeFileSync(
-				request,
-				JSON.stringify({
-					id,
-					until: Date.now() + 120000,
-					owner: createHash("sha256").update(person).digest("hex"),
-				}),
-			);
-		const duck = `document.querySelector('[data-speech] button')?.getAttribute('aria-checked')`;
-		issue("different-person");
 		const path = `/w/${pi}/${session}?modal=pi.chrome.me/music`;
 		await page.open(path);
 		await wait(`document.querySelector('[data-music="player"]')?.innerText.includes('Reloaded')`);
-		await wait(`${duck}===${JSON.stringify(String(!!process.env.VOICE_PLUGIN))}`);
-		assert.equal(existsSync(receipt), false);
-		issue(by.person);
-		await page.open(path);
-		await wait(`${duck}==='true'`);
-		for (let i = 0; i < 50 && !existsSync(receipt); i++) await new Promise((r) => setTimeout(r, 50));
-		assert.deepEqual(JSON.parse(readFileSync(receipt, "utf8")), { saved: true, enabled: !!process.env.VOICE_PLUGIN });
-		await page.open(path);
-		await wait(`${duck}==='true'`);
 		assert.deepEqual(await b.evaluate("[window.restored,window.listed,window.sound]"), [1, 1, 0]);
 		assert.equal(await b.evaluate(`document.body.innerText.includes('Revoke music access')`), false);
 		assert.equal(
@@ -196,18 +170,7 @@ test("Music in Roam preferences", { timeout: 180000 }, async () => {
 		);
 		await wait(`window.restored===2&&window.listed===2&&document.querySelector('[data-music="player"]')`);
 		assert.equal(await b.evaluate("window.sound"), 0);
-		await wait(`${duck}==='true'`);
-		await b.click("[data-voice-options] summary");
-		await wait(`document.querySelector('[data-lock-screen]')?.getAttribute('aria-checked')==='true'`);
-		await b.click("[data-lock-screen]");
-		await wait(`document.querySelector('[data-lock-screen]')?.getAttribute('aria-checked')==='false'`);
-		await b.click("[data-speech] button");
-		await wait(`${duck}==='false'`);
-		await page.open(path);
-		await wait(`${duck}==='false'`);
-		await wait(`document.querySelector('[data-lock-screen]')?.getAttribute('aria-checked')==='false'`);
-		assert.equal(await b.evaluate("window.sound"), 0);
-
+		assert.equal(await b.evaluate(`!!document.querySelector('[data-music] [role=switch]')`), false);
 		await page.open(path);
 		await wait(named("Allow music access"));
 		const rememberBox = `Array.from(document.querySelectorAll('label')).find(n=>n.textContent.includes('Remember for this chat'))?.querySelector('input')`;

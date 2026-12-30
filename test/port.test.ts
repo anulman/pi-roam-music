@@ -63,7 +63,6 @@ test("revoking a binding retires its receiver even after a new connection", () =
 		return peer;
 	});
 	assert.ok(end);
-	p.configureShared("me", true);
 	assert.equal((peer.commands.at(-1) as { shared: boolean }).shared, true);
 	peer.live.abort();
 	assert.equal(permission?.aborted, true);
