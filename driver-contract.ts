@@ -28,7 +28,8 @@ export interface Selection {
 }
 export interface Snapshot {
 	id?: string;
-	phase: "idle" | "loading" | "playing" | "paused" | "suspended" | "ended" | "error";
+	rate?: number;
+	phase: "idle" | "buffering" | "loading" | "playing" | "paused" | "suspended" | "ended" | "error";
 	position: number;
 	duration: number;
 	seekable: boolean;
@@ -38,6 +39,7 @@ export interface Snapshot {
 	gain?: number;
 }
 export type DriverCommand =
+	| { type: "rate"; rate: number }
 	| { type: "play"; selection?: Selection; offset?: number }
 	| { type: "pause" | "stop" | "next" | "previous" }
 	| { type: "seek"; position: number }

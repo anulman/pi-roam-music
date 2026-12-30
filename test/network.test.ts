@@ -27,8 +27,7 @@ for (const gate of ["agent", "library", "changed", "expired", "revoke", "pause",
 		p.confirmAccess(0, scope);
 		p.execute({ cmd: "replace", ids: ["a", "a"] });
 		assert(p.select(1, true));
-		out.state.reason = "network";
-		out.report("playing", 36);
+		out.report("buffering", 36);
 		p.transport(false);
 		assert.equal(p.queueState().phase, "buffering");
 		assert.equal(p.loading, "Buffering…");

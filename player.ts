@@ -56,7 +56,7 @@ export class Player {
 	};
 	#revalidate() {
 		const active = this.#active;
-		if (this.available && active?.id && active.reason === "network") this.#driver?.continueAfterGap?.(active.id);
+		if (this.available && active?.id && active.phase === "buffering") this.#driver?.continueAfterGap?.(active.id);
 		this.#notify();
 	}
 	transport(connected: boolean) {
@@ -276,10 +276,8 @@ export class Player {
 	get phase(): Phase {
 		if (!this.track) return this.refreshing && !this.library?.tracks.length ? "loading" : "idle";
 		if (this.#message) return "error";
-		const active = this.#active;
-		if (active?.phase === "playing" && active.reason === "network") return "buffering";
-		const phase = active?.phase;
-		if (phase === "loading" || phase === "playing" || phase === "error") return phase;
+		const phase = this.#active?.phase;
+		if (phase === "buffering" || phase === "loading" || phase === "playing" || phase === "error") return phase;
 		return this.#talk ? "talking" : "paused";
 	}
 	get loading() {
