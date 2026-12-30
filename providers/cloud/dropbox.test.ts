@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { bindDiagnosticSink } from "../../diagnostics.ts";
+import { source } from "../../source.ts";
 import { beginDropbox } from "./dropbox.ts";
 
 const key = "testapp";
@@ -242,4 +244,37 @@ test("rev-bound FLAC ranges require exact partial responses; ignored and oversiz
 	assert.equal((await fileSource.read(3, 4, open())).length, 4);
 	lib.dispose?.();
 	await assert.rejects(fileSource.read(3, 4, open()), { name: "AbortError" });
+});
+
+test("playback diagnostics distinguish validated range data from invalid bodies and metadata reads", async (t) => {
+	const responses = [3, 3, 3, 3, 2].map(
+		(n) => new Response(new Uint8Array(n), { status: 206, headers: { "Content-Range": "bytes 0-2/3" } }),
+	);
+	const requests = fixture(t, grant, page, ...responses);
+	const session = new AbortController();
+	t.after(() => session.abort());
+	const events: string[] = [];
+	assert(bindDiagnosticSink((code) => events.push(code), session.signal));
+	const library = await (await beginDropbox(key)).complete("test code", open());
+	const track = library.tracks[0];
+	await track.file!.read(0, 3, open());
+	assert.deepEqual(events, []);
+	const playback = source(track);
+	for (const purpose of ["current", "warm", "prefetch"] as const) {
+		await playback.item.read(0, 3, open(), purpose);
+		assert.deepEqual(
+			events.slice(-4),
+			["request", "response", "body", "validated"].map((stage) => `music.range.${purpose}-${stage}`),
+		);
+	}
+	await assert.rejects(playback.item.read(0, 3, open(), "prefetch"), /Unexpected response/);
+	assert.equal(events.at(-1), "music.range.prefetch-failed");
+	assert.equal(events.length, 13);
+	assert.equal(requests.length, 7);
+	for (const req of requests.slice(2)) {
+		assert.equal(req.headers.get("Range"), "bytes=0-2");
+		assert.equal(req.headers.get("Dropbox-API-Arg"), JSON.stringify({ path: `rev:${file.rev}` }));
+	}
+	playback.close();
+	library.dispose?.();
 });

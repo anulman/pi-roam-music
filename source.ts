@@ -91,7 +91,7 @@ export function source(track: Track) {
 		mime,
 		...(blob ? { blob } : {}),
 		...(file.length ? { length: file.length } : {}),
-		async read(start, count, signal) {
+		async read(start, count, signal, purpose) {
 			const stop = AbortSignal.any([signal, access.signal]);
 			stop.throwIfAborted();
 			if (
@@ -104,7 +104,7 @@ export function source(track: Track) {
 				(file.size > 0 && start + count > file.size)
 			)
 				throw Error("Invalid range");
-			const bytes = await file.read(start, count, stop);
+			const bytes = await file.read(start, count, stop, purpose);
 			stop.throwIfAborted();
 			if (bytes.byteLength !== count) throw Error("Short read");
 			return bytes;

@@ -13,8 +13,8 @@ pi-roam plugin install https://github.com/anulman/pi-roam-music
 Install [Audio](https://github.com/anulman/pi-roam-audio) to stream tracks from your local library, Dropbox or a personal server and use native playback controls. Voice is optional. With no Voice or with stock Voice, use **Play**. For shared playback and speech ducking, use the matching [Voice build](https://github.com/anulman/pi-roam-voice) instead of stock Voice. Install by exact HTTPS commit:
 
 ```text
-https://github.com/anulman/pi-roam-audio@3d2cf69062fa45242b058b793a66a52c51913a4a
-https://github.com/anulman/pi-roam-voice@2fb2ee5ec9fb57cde251f55a36c13b6f48fa57b8
+https://github.com/anulman/pi-roam-audio@d367dd4feafecb790556d3a623b36669cdf5b2d6
+https://github.com/anulman/pi-roam-voice@c37a4db77c1edc0f987cc067b1f28afc2201aee2
 ```
 
 For Music use `https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA` with the exact commit you reviewed. When Audio is absent, you can still play a selected local file manually in the foreground. Music does not switch to a second player if Audio is disabled, incompatible or disconnected. Installing a plugin grants it access to your Pi. Wait until calls are idle because plugin changes can disconnect open pages.
@@ -110,3 +110,5 @@ For chat-controlled diagnostics, install [Pi Roam PlugDebug](https://github.com/
 Collection is off by default. Ask the assistant to turn on debug mode, reproduce the issue, then ask it to read the events. The local buffer rolls over after three minutes. Events read into chat may remain in the conversation after collection stops.
 
 Music works without PlugDebug. When PlugDebug is absent, Pi Roam reports the optional `anulman.debug.catalog` contribution as `registry_undeclared` on the server and ignores it. This does not prevent music commands or grant access to the library.
+
+For authorized Dropbox playback, `music.range.current-*`, `prefetch-*` and `warm-*` distinguish direct active-track reads, same-track decoded lookahead and adjacent head warming. `request` is an authorized fetch attempt, `response` a successful HTTP response, `body` entry into body consumption after header checks, and `validated` the complete, exact range. `abort` and `failed` are distinct. These first-occurrence codes repeat at most once per three minutes. `music.more.validated` reports repeated non-warm completions at most once per 30 seconds. No metadata scans, range values, filenames, headers or credentials are included. Read promptly: PlugDebug returns the most recent 96 events and may omit earlier markers.

@@ -1,10 +1,11 @@
 import type { ClientDevices } from "./device-contract.ts";
+export type ReadPurpose = "current" | "prefetch" | "warm";
 export interface MediaFile {
 	blob?(signal: AbortSignal): Blob | Promise<Blob>;
 	size: number;
 	mime: string;
 	length?(signal: AbortSignal): Promise<number>;
-	read(offset: number, length: number, signal: AbortSignal): Promise<Uint8Array<ArrayBuffer>>;
+	read(offset: number, length: number, signal: AbortSignal, purpose?: ReadPurpose): Promise<Uint8Array<ArrayBuffer>>;
 }
 export interface Item extends MediaFile {
 	id: string;
