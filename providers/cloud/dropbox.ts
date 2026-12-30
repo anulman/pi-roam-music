@@ -124,6 +124,7 @@ async function library(pending: AbortSignal, grant?: Grant, initial?: ReturnType
 	return {
 		name: "Dropbox",
 		remembered: !!grant,
+		ranges: true,
 		tracks,
 		refresh,
 		dispose: () => {

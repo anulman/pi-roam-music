@@ -1,5 +1,5 @@
 import type { Item, MediaFile } from "./driver-contract.ts";
-import { limit } from "./local.ts";
+import { limit, selectedFiles } from "./local.ts";
 import { textLabel } from "./metadata.ts";
 import type { ServerTrack, Track } from "./provider.ts";
 
@@ -16,7 +16,7 @@ const formats = new Map([
 	["aiff", "audio/aiff"],
 ]);
 
-function lazyBlob(track: ServerTrack, lifetime: AbortSignal) {
+function lazyBlob(track: ServerTrack, lifetime: AbortSignal, mime: string) {
 	let pending: { blob: Promise<Blob>; cancel: AbortController; waiters: number } | undefined;
 	lifetime.addEventListener(
 		"abort",
@@ -32,7 +32,7 @@ function lazyBlob(track: ServerTrack, lifetime: AbortSignal) {
 			const cancel = new AbortController();
 			const blob = track.load(AbortSignal.any([lifetime, cancel.signal])).then((data) => {
 				if (!(data instanceof Blob) || !data.size || data.size > limit) throw Error("Invalid media response");
-				return data;
+				return data.type.startsWith("audio/") ? data : data.slice(0, data.size, mime);
 			});
 			pending = { blob, cancel, waiters: 0 };
 		}
@@ -59,6 +59,7 @@ function lazyBlob(track: ServerTrack, lifetime: AbortSignal) {
 	}
 	return {
 		size: 0,
+		blob: file,
 		async length(stop: AbortSignal) {
 			return (await file(stop)).size;
 		},
@@ -71,14 +72,24 @@ function lazyBlob(track: ServerTrack, lifetime: AbortSignal) {
 
 export function source(track: Track) {
 	const access = new AbortController();
-	const file: Omit<MediaFile, "mime"> = track.file ? track.file : lazyBlob(track, access.signal);
+	const mime = formats.get(track.type ?? "") ?? "audio/mpeg";
+	const file: Omit<MediaFile, "mime"> = track.file ? track.file : lazyBlob(track, access.signal, mime);
+	const local = selectedFiles.get(track);
+	const blob = local
+		? (signal: AbortSignal) => {
+				signal.throwIfAborted();
+				access.signal.throwIfAborted();
+				return local.slice(0, local.size, mime);
+			}
+		: file.blob;
 	const item: Item = {
 		id: crypto.randomUUID(),
 		title: textLabel(track.title) ?? textLabel(track.filename) ?? "Music",
 		artist: textLabel(track.artist),
 		album: textLabel(track.album),
 		size: file.size,
-		mime: formats.get(track.type ?? "") ?? "audio/mpeg",
+		mime,
+		...(blob ? { blob } : {}),
 		...(file.length ? { length: file.length } : {}),
 		async read(start, count, signal) {
 			const stop = AbortSignal.any([signal, access.signal]);

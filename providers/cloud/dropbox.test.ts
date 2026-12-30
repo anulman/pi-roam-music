@@ -115,6 +115,7 @@ test("empty app folder connects, refresh reads root again and never creates a fo
 	const requests = fixture(t, grant, { entries: [], has_more: false }, page);
 	const lib = await (await beginDropbox(key)).complete("synthetic", open());
 	assert.equal(lib.tracks.length, 0);
+	assert.equal(lib.ranges, true);
 	assert.deepEqual(
 		(await lib.refresh?.())?.map((t) => t.title),
 		["Silence"],

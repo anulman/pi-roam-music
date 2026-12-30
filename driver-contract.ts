@@ -1,5 +1,6 @@
 import type { ClientDevices } from "./device-contract.ts";
 export interface MediaFile {
+	blob?(signal: AbortSignal): Blob | Promise<Blob>;
 	size: number;
 	mime: string;
 	length?(signal: AbortSignal): Promise<number>;
@@ -32,7 +33,7 @@ export type DriverCommand =
 	| { type: "pause" | "stop" | "next" | "previous" }
 	| { type: "seek"; position: number }
 	| { type: "queue"; selection: Selection }
-	| { type: "configure"; lock: boolean; shared: boolean; duck: boolean; quiet: boolean };
+	| { type: "configure"; ranges?: boolean; lock: boolean; shared: boolean; duck: boolean; quiet: boolean };
 export type DriverEvent = CustomEvent<Snapshot>;
 export type DriverEventName =
 	| "change"

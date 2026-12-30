@@ -16,13 +16,13 @@ const messages: Record<DeviceStatus, string> = {
 };
 
 function describe(s: DeviceSnapshot, count: number) {
-	if (s.route === "shared") return "Shared with Voice. Change output in system controls.";
 	if (s.status === "loading") return "Checking outputs…";
 	if (s.status === "denied" || s.status === "unsupported" || s.status === "stale") return messages[s.status];
 	if (s.status === "hidden" && !count) return messages.hidden;
 	if (!count) return "No speakers listed. You can still use the system output.";
 	if (s.route === "none") return "Start playback to choose an output.";
-	if (!s.canSelectOutput) return "Choose the output in system controls.";
+	if (!s.canSelectOutput)
+		return s.canPick ? "Use the system picker to choose an output." : "Choose the output in system controls.";
 	return "";
 }
 

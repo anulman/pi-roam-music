@@ -143,6 +143,7 @@ export class Player {
 		pair.driver.dispatch({
 			type: "configure",
 			shared: this.#opted && (allowed || restoring),
+			ranges: restoring || (allowed && this.library?.ranges === true),
 			duck: allowed && this.speech.enabled,
 			quiet: this.speech.quiet,
 			lock: allowed && this.#lock,

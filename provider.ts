@@ -24,6 +24,7 @@ export type Track = ServerTrack | (Labels & { file: RangeFile; load?: never });
 
 export interface Library {
 	remembered?: boolean;
+	ranges?: boolean;
 	name: string;
 	tracks: readonly Track[];
 	refresh?(): Promise<readonly Track[]>;

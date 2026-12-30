@@ -122,7 +122,7 @@ export function VoiceStatus({ player, person }: { player: Player; person: string
 											: player.sharedReady
 												? "Voice connected. Some tracks still need Play."
 												: shared.opted
-													? "Start Voice in this tab to prepare playback. This may play up to 125 ms of local silence, never a song."
+													? "Start Voice to share playback. If music is idle, Audio may play up to 125 ms of local silence."
 													: "Use Play to start music separately."}
 								</small>
 							</>

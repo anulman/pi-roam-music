@@ -27,6 +27,12 @@ test("all picker codecs admit large tracks with bounded disposable buffers and n
 		const item = capability.item;
 		assert.equal(item.mime, `audio/${mime}`);
 		assert.equal(item.size, file.size);
+		const direct = item.blob!(open());
+		assert.ok(direct instanceof Blob && !(direct instanceof File));
+		assert.equal(direct.type, `audio/${mime}`);
+		assert.equal(direct.size, file.size);
+		assert.equal(await direct.slice(body.size).text(), "end");
+		assert.throws(() => item.blob!(AbortSignal.abort()), { name: "AbortError" });
 		assert.notEqual(item.id, track.id);
 		assert.ok(!JSON.stringify(item).includes(track.id));
 		const read = () => item.read(body.size, 3, open());
@@ -46,6 +52,7 @@ test("all picker codecs admit large tracks with bounded disposable buffers and n
 			await assert.rejects(item.read(start, n, open()));
 		capability.close();
 		await assert.rejects(read(), { name: "AbortError" });
+		assert.throws(() => item.blob!(open()), { name: "AbortError" });
 	}
 });
 
@@ -63,6 +70,7 @@ test("one lazy server request is shared until all consumers cancel; revocation c
 	assert.equal(signals.length, 0);
 	const first = new AbortController();
 	const pending = adapter.item.length!(first.signal);
+	const direct = adapter.item.blob!(open());
 	const second = adapter.item.read(1, 2, open());
 	first.abort();
 	await assert.rejects(pending);
@@ -71,8 +79,11 @@ test("one lazy server request is shared until all consumers cancel; revocation c
 	gate.resolve(new Blob(["abc"]));
 	assert.deepEqual(await second, new Uint8Array([98, 99]));
 	assert.equal(await adapter.item.length!(open()), 3);
+	assert.equal(await (await direct).text(), "abc");
+	assert.equal(signals.length, 1);
 	adapter.close();
 	await assert.rejects(adapter.item.length!(open()));
+	await assert.rejects(async () => adapter.item.blob!(open()), { name: "AbortError" });
 	assert.ok(signals[0].aborted);
 });
 
@@ -137,4 +148,28 @@ test("same-person library reconnect preserves the page lock preference but never
 		assert.equal(policy.lock, lock);
 		assert.equal(out.items, undefined);
 	}
+});
+
+test("range preparation follows only the bound person's library and ends on disconnect", () => {
+	const p = new Player();
+	const out = bind(p);
+	const ranges = () => {
+		const policy = out.commands.at(-1);
+		assert.ok(policy?.type === "configure");
+		return policy.ranges;
+	};
+	const restore = open();
+	p.beginRestore("other", restore);
+	assert.equal(ranges(), false);
+	p.beginRestore("owner", restore);
+	assert.equal(ranges(), true);
+	p.cancelRestore(restore);
+	assert.equal(ranges(), false);
+	p.connect("owner", { name: "Cloud", ranges: true, tracks: [], refresh: async () => [] }, 0);
+	assert.equal(ranges(), true);
+	p.disconnect();
+	assert.equal(ranges(), false);
+	p.connect("owner", sample(), p.generation);
+	assert.equal(ranges(), false);
+	assert.ok(out.commands.every((command) => command.type === "configure"));
 });

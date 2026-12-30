@@ -3,7 +3,7 @@
 	"repository": "github:anulman/pi-roam-music",
 	"private": true,
 	"type": "module",
-	"version": "0.17.0",
+	"version": "0.18.0",
 	"description": "Listen to your own audio library in this tab. Connect in Settings and control playback from the composer.",
 	"license": "MIT",
 	"keywords": [

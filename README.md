@@ -13,15 +13,15 @@ pi-roam plugin install https://github.com/anulman/pi-roam-music
 Install [Audio](https://github.com/anulman/pi-roam-audio) to stream tracks from your local library, Dropbox or a personal server and use native playback controls. Voice is optional. With no Voice or with stock Voice, use **Play**. For shared playback and speech ducking, use the matching [Voice build](https://github.com/anulman/pi-roam-voice) instead of stock Voice. Install by exact HTTPS commit:
 
 ```text
-https://github.com/anulman/pi-roam-audio@250d3c7883ba67909a1a4d670f6db69f4daaf407
-https://github.com/anulman/pi-roam-voice@90f234570a74a33c4519c6325b166ef93c976c30
+https://github.com/anulman/pi-roam-audio@74317d7c1034b16aea89355c9dcbfa19945b1cbb
+https://github.com/anulman/pi-roam-voice@3692f6437de1e65fad5de545dc6ce9a301f31a1e
 ```
 
 For Music use `https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA` with the exact commit you reviewed. When Audio is absent, you can still play a selected local file manually in the foreground. Music does not switch to a second player if Audio is disabled, incompatible or disconnected. Installing a plugin grants it access to your Pi. Wait until calls are idle because plugin changes can disconnect open pages.
 
 ## Choose an output
 
-With matching Audio installed, opening the music note checks available speakers. It doesn’t start playback or ask for microphone access. Expand **Audio output** to see the devices your browser exposes. During direct playback, choose an available speaker or use **Open system picker** if offered. **Requested** means the browser accepted the request, not that sound reached the device. If names are hidden, choices are disabled, or you’re sharing Voice output, use the system’s audio controls. You can always leave the output unchanged.
+With matching Audio installed, opening the music note checks available speakers. It doesn’t start playback or ask for microphone access. Expand **Audio output** to see the devices your browser exposes. During playback, choose an available speaker or use **Open system picker** if offered. **Requested** means the browser accepted the request, not that sound reached the device. If names are hidden or choices are disabled, use the system’s audio controls. You can always leave the output unchanged.
 
 When you’ve allowed music access for this chat, you can ask for a **Play** button in the conversation. The button needs a nonempty, idle or paused queue and a tap in this tab. If you change the queue or revoke access, an old button can’t start a different selection.
 
@@ -36,7 +36,7 @@ In Settings and Now Playing, drag the scrubber or focus it and use the arrow key
 
 **Lock screen controls** is on by default where supported. Turn it off in Music for privacy. Your choice applies to this browser and Pi login. When enabled, track title (or filename), artist and album may appear on the lock screen and connected displays. Music sends no artwork or metadata requests. Audio owns native controls. Delivered actions can pause, resume, seek and navigate the queue. Turning this off clears track details published through Audio, not browser-generated controls.
 
-Audio requires a secure page, service workers, Web Locks and browser support for the codec. Local and Dropbox tracks stream in ranges of at most 256 KiB per read. Dropbox responses must match the requested revision and byte range. Server libraries still load one whole file per selection, up to 64 MiB. Slow connections can cause gaps.
+Audio requires a secure page and browser support for the codec. For local files, Audio opens the selected file directly. Personal servers load one file per selection, up to 64 MiB. This experimental Dropbox player supports FLAC only and requires a compatible MediaSource or ManagedMediaSource implementation. Music requests each range by file revision and checks the returned byte range, up to 256 KiB per read. Slow connections can cause gaps.
 
 **While Pi is in the background:** a fresh authorized Play, Resume or queue Start can use a running shared route. The player can continue to the next track at the natural end. A suspended shared clock pauses playback but retains the selection, position and controls. The clock returning alone never starts music. A delivered native Play can arrive before or after the clock runs again. Stop, loss of permission or an interruption can end the route. Browsers and operating systems decide which actions reach Audio, especially on locked devices.
 
@@ -50,9 +50,9 @@ Music uses the two speech flags in `badlogic.voice/activity` v1. On a shared rou
 
 ## Prepare Voice output (optional)
 
-Connect a library, then tap **Start Voice** in this tab **before** playing music. With the matching builds, **Prepare music when I start Voice** starts on. It remembers your choice per browser and Pi login. Starting Voice can play a short silent primer on Audio’s player. No library content loads during preparation. Music never opens a microphone. To keep playing independently, start music first. Starting Voice later leaves that player alone, without automatic ducking. To switch, stop playback or clear the queue, then start a new Voice session.
+With matching builds, **Prepare music when I start Voice** starts on. Your browser remembers this choice per Pi login. After you connect a library, tap **Start Voice** to share playback. If music is idle, Audio can play a short silent primer without loading a track. If a track is already playing, Audio can connect that player to the shared output. Turn off preparation before starting Voice to keep playback separate. Music never opens a microphone.
 
-Music binds to a verified Pi Roam Audio driver through a plugin registry. The driver owns the browser player and its Media Session in a same-origin frame. Its service worker is scoped to Audio's stream path. The Pi server serves the frame and worker, never your audio. Music passes display labels and revocable byte readers for the selected queue occurrence and its neighbors. Only the selected track is read. The worker never receives provider credentials. These checks route access among trusted same-origin plugins, not a sandbox.
+Music gives the verified Pi Roam Audio driver display labels and revocable access to the selected queue entry and its neighbors. During playback, Audio can read one page of up to 256 KiB for each adjacent FLAC entry. Only the selected track plays. Audio owns the single main-window player and its Media Session. Local files, personal server tracks and supported Dropbox FLAC streams need no plugin worker or host extension. Provider credentials remain in Music. The Pi server never receives media. These checks govern access among trusted plugins on the same page. They do not sandbox plugins.
 
 ## Browse and queue
 

@@ -1,5 +1,9 @@
 # Changes
 
+## [0.18.0]
+
+Play selected files and personal server tracks through Audio in the main window. Dropbox streaming now requires FLAC and browser support for MediaSource or ManagedMediaSource. Audio can preload the first page of each neighboring track. Use Audio’s speaker choices during shared playback where supported.
+
 ## [0.17.0]
 
 Open **Audio output** from the music note to check speakers or request a direct playback destination. A Play button in chat can start the authorized queue with a tap.
