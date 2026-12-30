@@ -349,9 +349,7 @@ export class Player {
 					this.#notify();
 				});
 				this.#journal = journal;
-				this.queueMessage = saved
-					? `Queue restored${this.#seconds ? ` · ${this.#seconds}s` : ""}.`
-					: "Queue saves in this browser.";
+				this.queueMessage = saved ? `Queue restored${this.#seconds ? ` · ${this.#seconds}s` : ""}.` : "";
 				if (saved?.missing) journal.checkpoint(this.queue, this.#seconds, true);
 			} catch {
 				this.queueMessage = "Queue storage unavailable. Changes are for this visit only.";

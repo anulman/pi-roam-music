@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+	type AdmitSelf,
 	allow,
 	CallerKey,
 	constant,
@@ -10,6 +11,7 @@ import {
 	deny,
 	forbidden,
 	PI_WORKSPACE,
+	type PiRoamPrincipal,
 	SessionId,
 	str,
 } from "@earendil-works/pi-roam/v1";
@@ -25,7 +27,8 @@ import { AudioSource } from "../output-registry.ts";
 import { music, remembered } from "../plugin.ts";
 import { Grant } from "./access.ts";
 import { libraryId } from "./consent.ts";
-import { MusicPermissions, MusicReceiver, MusicSender, type Saved } from "./contract.ts";
+import { AccessOffer, AccessSender, MusicPermissions, MusicReceiver, MusicSender, type Saved } from "./contract.ts";
+import { offers } from "./offers.ts";
 import { channels, personal } from "./queue.ts";
 
 const ChatGuard = music.local("chat-guard", {
@@ -171,6 +174,43 @@ export default defineFacet((host, self) => {
 		},
 		{ linger: holdMs },
 	);
+	const personalChat = ({ session }: { session: SessionId }, who: PiRoamPrincipal, self: AdmitSelf) => {
+		if (who.kind !== "person") return constant(deny("Personal player only"));
+		const access = self.get(SessionAccess, { session, callerKey: callerKey(who) }).answer;
+		return self.derive([self.get(RolePersons, { workspace: PI_WORKSPACE }).persons, access], ([people, answer]) =>
+			personal(people, who.person) && answer?.ticks.includes("send") ? allow({}) : deny("Personal session only"),
+		);
+	};
+	const prompts = offers();
+	host.serve(
+		AccessSender,
+		({ conversation }, _principal, { session }) => ({
+			offer: async ({ author }) => prompts.offer(key(session, conversation), author),
+		}),
+		{
+			admit: (_params, who) =>
+				constant(who.kind === "worker" ? allow({ session: who.session }) : deny("Session workers only")),
+		},
+	);
+	host.serve(
+		AccessOffer,
+		({ session, conversation }, who, _access, self) => {
+			if (who.kind !== "person") throw forbidden("Personal player only");
+			const chat = self.get(ChatGuard, { session, caller: callerKey(who) });
+			let guard: string | undefined;
+			const card = self.writable("");
+			const page = prompts.connect(key(session, conversation), who.person, (id) => {
+				guard = chat.identity.value;
+				card.set(id);
+			});
+			self.open(async () => {}, page.close);
+			return {
+				card: self.derive([card, chat.identity], ([id, current]) => (current === guard ? id : "")),
+				claim: async ({ id }) => chat.identity.value === guard && page.claim(id),
+			};
+		},
+		{ admit: personalChat },
+	);
 	host.serve(
 		MusicReceiver,
 		({ session, conversation }, principal, _access, self) => {
@@ -224,19 +264,7 @@ export default defineFacet((host, self) => {
 				take: async ({ id }) => receiver?.take(id) ?? null,
 			};
 		},
-		{
-			admit: ({ session }, who, self) => {
-				if (who.kind !== "person") return constant(deny("Personal player only"));
-				const access = self.get(SessionAccess, { session, callerKey: callerKey(who) }).answer;
-				return self.derive(
-					[self.get(RolePersons, { workspace: PI_WORKSPACE }).persons, access],
-					([people, answer]) =>
-						personal(people, who.person) && answer?.ticks.includes("send")
-							? allow({})
-							: deny("Personal session only"),
-				);
-			},
-		},
+		{ admit: personalChat },
 	);
 	host.serve(
 		MusicSender,

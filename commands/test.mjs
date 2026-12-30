@@ -17,7 +17,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { remembered } from "../plugin.ts";
 import { browserReply, Grant } from "./access.ts";
-import { MusicPermissions, MusicReceiver, MusicSender } from "./contract.ts";
+import { AccessOffer, AccessSender, MusicPermissions, MusicReceiver, MusicSender } from "./contract.ts";
 import { channels } from "./queue.ts";
 
 import { pairingSlot } from "./slot.ts";
@@ -140,6 +140,44 @@ test(
 	},
 );
 
+test(
+	"a chat card never grants access; only the requesting personal page may claim it, once",
+	{ timeout: 60000 },
+	async (t) => {
+		const server = await testServer({ plugins: [process.env.MUSIC_PLUGIN ?? process.cwd()] }, ctx);
+		t.after(() => server.close(ctx));
+		const user = await owner(server, ctx);
+		const browser = await server.client(user, ctx);
+		const session = await sessionFor(server, user);
+		const worker = await server.client({ kind: "worker", session }, ctx);
+		const params = { session, conversation: "1", tab: crypto.randomUUID() };
+		const send = (client, conversation = "1") =>
+			client.root(async (c) => (await c.get(AccessSender, { conversation })).offer({ author: user.person }, c), ctx);
+		await assert.rejects(send(browser));
+		await assert.rejects(worker.root(async (c) => c.get(AccessOffer, params), ctx));
+		const offline = await send(worker);
+		await browser.root(async (c) => {
+			const page = await c.get(AccessOffer, params);
+			const claim = (id) => page.claim({ id }, c);
+			assert.equal(await claim(offline), false);
+			const first = await send(worker);
+			const second = await send(worker);
+			assert.equal(await claim(first), false);
+			assert.equal(await claim(await send(worker, "2")), false);
+			assert.equal(await claim(second), true);
+			assert.equal(await claim(second), false);
+			const other = await c.get(AccessOffer, { ...params, tab: crypto.randomUUID() });
+			const id = await send(worker);
+			assert.equal(await claim(id), false);
+			assert.equal(await other.claim({ id }, c), false);
+			assert.deepEqual(
+				await worker.root(async (w) => (await w.get(MusicSender, { conversation: "1" })).request(find, w), ctx),
+				{ error: "not_shared" },
+			);
+		}, ctx);
+	},
+);
+
 test("a real Roam worker dispatches a scripted personal command", { timeout: 60000 }, async (t) => {
 	const music = process.env.MUSIC_PLUGIN ?? process.cwd();
 	const server = await testServer({ plugins: [music, TEST_MODEL_PROVIDER] }, ctx);
@@ -158,6 +196,7 @@ test("a real Roam worker dispatches a scripted personal command", { timeout: 600
 			workspace: pi,
 			by,
 			script: [
+				callAnswer("music_access", {}),
 				callAnswer("speech_music", { cmd: "pause" }),
 				callAnswer("codemode", {
 					code: `const found=await tools.music__search({text:"aura",sort:"title"}); const edited=await tools.music__queue({cmd:"replace",ids:found.entries.map(e=>e.id).reverse()});return await tools.music__queue({cmd:"inspect"})`,
@@ -184,6 +223,7 @@ test("a real Roam worker dispatches a scripted personal command", { timeout: 600
 	);
 	const browser = await server.client(by, ctx);
 	await browser.root(async (c) => {
+		const prompt = await c.get(AccessOffer, { session, conversation: "1", tab: crypto.randomUUID() });
 		const receiver = await c.get(MusicReceiver, { session, conversation: "1", tab: crypto.randomUUID() });
 		assert.equal(await receiver.enable({}, c), true);
 		await server.host.root(
@@ -193,6 +233,7 @@ test("a real Roam worker dispatches a scripted personal command", { timeout: 600
 		);
 		for (let i = 0; i < 120 && !receiver.pending.value; i++) await new Promise((r) => setTimeout(r, 50));
 		assert.deepEqual(server.errors, withoutDebug);
+		assert.ok(prompt.card.value);
 		assert.ok(receiver.pending.value);
 		let last = receiver.pending.value;
 		assert.deepEqual(await receiver.take({ id: last }, c), { cmd: "pause" });

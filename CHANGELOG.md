@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Music settings now manage sources only. Use the music note for playback and revocation. Ask for music access in chat to approve a one-visit or eligible remembered grant on an inline card.
+
 **Privacy change:** Lock screen controls and track details, speech ducking and Voice output preparation are automatic where supported, even if previously set to Off. Track details may be visible on locked devices and connected displays. This does not grant chat access or start a queue.
 
 Music no longer cuts off an authorized chat after 24 requests or 100 tracks. Existing saved permissions still work unless revoked. Individual search and queue limits are unchanged.

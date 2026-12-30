@@ -16,14 +16,21 @@ const receipt = plugin("anulman.music").pageSlot<Receipt | null>("music-access",
 		]),
 	},
 });
-export function useSavedAccess(person: string) {
+function useReceipt(person: string) {
 	const host = useHost();
 	const local = useMemo(() => slotOf(host, receipt, person), [person, host]);
 	const saved = useSyncExternalStore(local.subscribe, local.read);
+	return { saved, local };
+}
+export function useHasSavedAccess(person: string) {
+	return useReceipt(person).saved?.person === person;
+}
+export function useSavedAccess(person: string) {
+	const { saved, local } = useReceipt(person);
 	const ready = useSyncExternalStore(local.subscribe, local.ready);
 	const hold = useHeld(MusicPermissions, {}, []);
 	const remote = hold.kind === "ready" ? hold.held.plain : undefined;
-	const { run } = useAction(remote);
+	const { run, pending } = useAction(remote);
 	const [error, setError] = useState("");
 	const forget = useCallback(
 		async (id: string) => {
@@ -37,17 +44,23 @@ export function useSavedAccess(person: string) {
 		},
 		[local, run, remote],
 	);
-	return { saved, ready, local, forget, error };
+	return { saved, ready, local, forget, error, pending };
 }
 export function ForgetAccess({ person }: { person: string }) {
-	const { saved, forget, error } = useSavedAccess(person);
+	const { saved, forget, error, pending } = useSavedAccess(person);
+	if (pending) return <output>Revoking…</output>;
 	if (!saved && !error) return null;
 	return (
 		<section>
 			{saved && (
 				<>
 					<small>Agent playback and music details remembered for one conversation in this browser.</small>
-					<button type="button" onClick={() => void forget(saved.id)}>
+					<button
+						type="button"
+						onClick={(event) => {
+							if (event.nativeEvent.isTrusted && document.visibilityState === "visible") void forget(saved.id);
+						}}
+					>
 						Revoke remembered music access
 					</button>
 				</>

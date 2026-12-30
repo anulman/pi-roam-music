@@ -8,6 +8,7 @@ import {
 	obj,
 	oneOf,
 	opt,
+	PersonId,
 	Server,
 	SessionId,
 	type Static,
@@ -107,20 +108,24 @@ export const MusicPermissions = music.remote("permissions", {
 	state: {},
 	methods: { forget: method(obj({ id: handle }), bool()) },
 });
-export const MusicReceiver = music.remote("receiver-v3", {
-	version: 2,
-	params: { session: SessionId, conversation: ConversationKey, tab: handle },
-	hostAddress: () => Server(),
-	admission: obj({}),
-	state: { guard: str(), pending: str(), revoked: bool() },
-	methods: {
-		take: method(obj({ id: handle }), union([nul(), Command])),
-		enable: method(obj({}), bool()),
-		remember: method(Saved, bool()),
-		restore: method(Saved, bool()),
-		reply: method(obj({ id: handle, value: Reply }), bool()),
+export const MusicReceiver = music.remote(
+	"receiver-v3",
+	{
+		version: 2,
+		params: { session: SessionId, conversation: ConversationKey, tab: handle },
+		hostAddress: () => Server(),
+		admission: obj({}),
+		state: { guard: str(), pending: str(), revoked: bool() },
+		methods: {
+			take: method(obj({ id: handle }), union([nul(), Command])),
+			enable: method(obj({}), bool()),
+			remember: method(Saved, bool()),
+			restore: method(Saved, bool()),
+			reply: method(obj({ id: handle, value: Reply }), bool()),
+		},
 	},
-});
+	{ linger: false },
+);
 export const MusicSender = music.remote("sender-v3", {
 	version: 1,
 	params: { conversation: ConversationKey },
@@ -129,3 +134,26 @@ export const MusicSender = music.remote("sender-v3", {
 	state: {},
 	methods: { dispatch: method(Control, bool()), request: method(Request, Reply) },
 });
+
+export const ACCESS_TOOL = "music_access";
+export const AccessRequest = obj({});
+export const AccessSender = music.remote("access-request", {
+	version: 1,
+	params: { conversation: ConversationKey },
+	hostAddress: () => Server(),
+	admission: obj({ session: SessionId }),
+	state: {},
+	methods: { offer: method(obj({ author: PersonId }), handle) },
+});
+export const AccessOffer = music.remote(
+	"access-offer",
+	{
+		version: 1,
+		params: { session: SessionId, conversation: ConversationKey, tab: handle },
+		hostAddress: () => Server(),
+		admission: obj({}),
+		state: { card: str({ max: 36 }) },
+		methods: { claim: method(obj({ id: handle }), bool()) },
+	},
+	{ linger: false },
+);

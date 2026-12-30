@@ -12,7 +12,7 @@ function clock(seconds: number) {
 	const mins = Math.floor(whole / 60);
 	return `${mins >= 60 ? `${Math.floor(mins / 60)}:` : ""}${String(mins % 60).padStart(mins >= 60 ? 2 : 1, "0")}:${String(whole % 60).padStart(2, "0")}`;
 }
-export function NowPlaying({ player, compact = false }: { player: Player; compact?: boolean }) {
+export function NowPlaying({ player }: { player: Player }) {
 	const token = player.seekToken;
 	const drag = useRef<number | undefined>(undefined);
 	const [preview, setPreview] = useState<{ token: number; value: number }>();
@@ -28,8 +28,7 @@ export function NowPlaying({ player, compact = false }: { player: Player; compac
 		setPreview(undefined);
 	};
 	return (
-		<div className={styles.now} data-now-playing={compact ? "compact" : "full"}>
-			{!compact && <small>Now playing</small>}
+		<div className={styles.now} data-now-playing="">
 			<div className={styles.caption}>
 				<strong>{title(track)}</strong>
 				{byline && <span>{byline}</span>}

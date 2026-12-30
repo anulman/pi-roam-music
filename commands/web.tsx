@@ -1,18 +1,33 @@
-import { checkValue, type SessionId } from "@earendil-works/pi-roam/v1";
+import { checkValue, type FacetSelf, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { useAction, useHeld } from "@earendil-works/pi-roam/v1/web";
-import { type ReactNode, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { PageConnection, useAction, useHeld, useHost, useMe } from "@earendil-works/pi-roam/v1/web";
+import { type ItemCall, toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
+import {
+	type MouseEvent,
+	type ReactNode,
+	useCallback,
+	useLayoutEffect,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import { authorizePlayCard } from "../play-card.ts";
+import styles from "../player.module.css";
 import type { Player } from "../player.ts";
 import { browserReply } from "./access.ts";
 import { issue, matches, type Receipt } from "./consent.ts";
-import { Control, MusicReceiver, type Request } from "./contract.ts";
+import { ACCESS_TOOL, AccessOffer, Control, MusicReceiver, type Request } from "./contract.ts";
 import { ForgetAccess, useSavedAccess } from "./saved.tsx";
 import { pairingSlot } from "./slot.ts";
 
 const slot = pairingSlot();
+type View = Pick<Props, "session" | "conversation" | "person"> & {
+	card?: string;
+	status: ReactNode;
+	prompt: ReactNode;
+};
 export class AccessPanel {
-	#views = new Map<object, { person: string; body: ReactNode }>();
+	#views = new Set<View>();
 	#listeners = new Set<() => void>();
 	subscribe = (fn: () => void) => {
 		this.#listeners.add(fn);
@@ -21,26 +36,52 @@ export class AccessPanel {
 		};
 	};
 	read = () => (this.#views.size === 1 ? this.#views.values().next().value : undefined);
-	show(person: string, body: ReactNode) {
-		const key = {};
-		this.#views.set(key, { person, body });
+	show(view: View) {
+		this.#views.add(view);
 		for (const fn of this.#listeners) fn();
 		return () => {
-			this.#views.delete(key);
+			this.#views.delete(view);
 			for (const fn of this.#listeners) fn();
 		};
 	}
 }
-export function AccessSettings({ panel, person }: { panel: AccessPanel; person: string }) {
+export function AccessStatus({
+	panel,
+	person,
+	session,
+	conversation,
+}: Pick<Props, "panel" | "person"> & Partial<Pick<Props, "session" | "conversation">>) {
 	const view = useSyncExternalStore(panel.subscribe, panel.read);
-	return view?.person === person ? (
-		<section data-music-access="">
-			<h3>Access for this chat</h3>
-			{view.body}
-		</section>
+	return view?.person === person && view.session === session && view.conversation === conversation ? (
+		view.status
 	) : (
 		<ForgetAccess person={person} />
 	);
+}
+export function installAccessCard(self: FacetSelf, panel: AccessPanel) {
+	function Item({ call }: { call: ItemCall }) {
+		const me = useMe();
+		const view = useSyncExternalStore(panel.subscribe, panel.read);
+		const details = call.details;
+		if (
+			me?.kind !== "person" ||
+			!view?.card ||
+			me.person !== view.person ||
+			call.session !== view.session ||
+			call.status !== "done" ||
+			!details ||
+			typeof details !== "object" ||
+			Array.isArray(details) ||
+			details.card !== view.card
+		)
+			return <small>Music · Request unavailable. Connect a library and ask again in one tab.</small>;
+		return (
+			<section className={styles.panel} key={view.card} data-music-access="" aria-label="Music access">
+				{view.prompt}
+			</section>
+		);
+	}
+	toolCard(self, ACCESS_TOOL, { standalone: true, item: Item });
 }
 type Props = {
 	connected: boolean;
@@ -89,7 +130,13 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 	const { saved, ready, local, forget, error } = useSavedAccess(person);
 	const [binding, setBinding] = useState<Binding>();
 	const [note, setNote] = useState("");
-	const [remember, setRemember] = useState(false);
+	const [page] = useState(() => crypto.randomUUID());
+	const request = useHeld(AccessOffer, { session, conversation, tab: page }, ["card"]);
+	const offer = request.kind === "ready" ? request.held.plain : undefined;
+	const card = request.kind === "ready" ? request.held.data.card : undefined;
+	const { run, pending: busy } = useAction(offer);
+	const host = useHost();
+	const [answered, setAnswered] = useState("");
 	const [paired, setPaired] = useState(false);
 	const tab = binding?.tab;
 	const hold = useHeld(MusicReceiver, tab ? { session, conversation, tab } : undefined, [
@@ -113,7 +160,6 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 		connected.current = false;
 		setPaired(false);
 		setBinding(undefined);
-		setRemember(false);
 	}, [revokeAccess, remembered]);
 	const eligible = matches(saved, props);
 	const devices = useSyncExternalStore(player.subscribe, player.devices);
@@ -229,24 +275,44 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 			live = false;
 		};
 	}, [active, binding, paired, pending, overlap, control, local, revoked, epoch, player]);
-	function revoke() {
-		if (!binding) return;
+	function current() {
+		const view = props.panel.read();
+		return (
+			!!card &&
+			card === view?.card &&
+			epoch === player.epoch() &&
+			player.belongsTo(person) &&
+			host.usableRegistry(PageConnection)?.value === "connected"
+		);
+	}
+	function revoke(event: MouseEvent<HTMLButtonElement>) {
+		if (!binding || !event.nativeEvent.isTrusted || document.visibilityState !== "visible" || !slot.owns(binding.tab))
+			return;
+		if (card) setAnswered(card);
 		slot.release(binding.tab);
 		release();
 		setNote("");
 		if (binding.intent !== "once") void forget(binding.receipt.id);
 	}
-	function allow() {
+	async function answer(allow: boolean, remember: boolean) {
+		if (!offer || !card || binding || !current() || document.visibilityState !== "visible") return;
+		setAnswered(card);
+		const result = await run((ctx) => offer.claim({ id: card }, ctx));
+		if (!allow || !current() || document.visibilityState !== "visible") return;
+		if (result.kind !== "done" || !result.value) {
+			setNote("Access not granted. Request a new card.");
+			return;
+		}
 		attempted.current = true;
 		setNote("");
 		const tab = crypto.randomUUID();
 		if (remember) {
 			const receipt = issue(props);
-			if (!receipt || !ready || saved) return;
+			if (!receipt || !ready || local.read()) return;
 			setBinding({ tab, intent: "remember", receipt });
 		} else setBinding({ tab, intent: "once" });
 	}
-	const body = (
+	const status = (
 		<>
 			{binding ? (
 				<>
@@ -254,44 +320,70 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 						{paired ? "Revoke music access" : "Cancel pairing"}
 					</button>
 					<small>
-						{paired
-							? binding.intent === "once"
+						{!paired
+							? "Connecting…"
+							: binding.intent === "once"
 								? "Playback and details shared for this visit."
-								: "Playback and details shared · remembered here."
-							: "Connecting…"}
+								: "Playback and details shared · remembered here."}
 					</small>
 				</>
 			) : (
-				<>
-					<small>
-						Allow this chat’s agent to control playback and queues and search this library. File names, folders
-						and tags may stay in chat and reach the model.
-					</small>
-					{library && ready && !saved && (
-						<label>
-							<input type="checkbox" checked={remember} onChange={(e) => setRemember(e.currentTarget.checked)} />{" "}
-							Remember for this chat and Dropbox connection on this browser
-						</label>
-					)}
-					<button type="button" onClick={allow}>
-						Allow music access
-					</button>
-					{saved && (
-						<button
-							type="button"
-							onClick={() => {
-								setRemember(false);
-								void forget(saved.id);
-							}}
-						>
-							Revoke remembered music access
-						</button>
-					)}
-				</>
+				<ForgetAccess person={person} />
 			)}
 			{(note || error) && <output>{error || note}</output>}
 		</>
 	);
-	useLayoutEffect(() => props.panel.show(person, body));
+	const prompt = (
+		<>
+			{!binding &&
+				(answered === card ? (
+					<small>{busy ? "Checking…" : "Music access not granted."}</small>
+				) : (
+					<Prompt canRemember={!!library && ready && !saved} answer={answer} />
+				))}
+			{status}
+			{paired && <small>Reply in chat to continue.</small>}
+		</>
+	);
+	useLayoutEffect(() => props.panel.show({ person, session, conversation, card, status, prompt }));
 	return null;
+}
+function Prompt({
+	canRemember,
+	answer,
+}: {
+	canRemember: boolean;
+	answer: (allow: boolean, remember: boolean) => Promise<void>;
+}) {
+	const [remember, setRemember] = useState(false);
+	function click(event: MouseEvent<HTMLButtonElement>, allow: boolean) {
+		if (event.nativeEvent.isTrusted) void answer(allow, canRemember && remember);
+	}
+	return (
+		<>
+			<small>
+				Allow this chat’s agent to control playback and queues and search this library? File names, folders and tags
+				may stay in chat and reach the model.
+			</small>
+			{canRemember && (
+				<label style={{ display: "flex", alignItems: "center" }}>
+					<input
+						type="checkbox"
+						style={{ width: 20, minHeight: 20, flex: "none" }}
+						checked={remember}
+						onChange={(e) => {
+							if (e.nativeEvent.isTrusted) setRemember(e.currentTarget.checked);
+						}}
+					/>{" "}
+					Remember for this chat and Dropbox connection on this browser
+				</label>
+			)}
+			<button className={styles.primary} type="button" onClick={(e) => click(e, true)}>
+				Allow music access
+			</button>
+			<button type="button" onClick={(e) => click(e, false)}>
+				Not now
+			</button>
+		</>
+	);
 }

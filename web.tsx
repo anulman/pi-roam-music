@@ -5,10 +5,12 @@ import { preferenceSection } from "@earendil-works/pi-roam/v1/web/preferences";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { libraryId } from "./commands/consent.ts";
-import { AccessPanel, AccessSettings, CommandControls } from "./commands/web.tsx";
+import { useHasSavedAccess } from "./commands/saved.tsx";
+import { AccessPanel, AccessStatus, CommandControls, installAccessCard } from "./commands/web.tsx";
 import { inspect } from "./debug-web.ts";
 import type { VoiceActivity } from "./duck.ts";
 import { Mini, Music } from "./music.tsx";
+import { origins } from "./origins.ts";
 import { output, provider } from "./output-pins.ts";
 import { AudioClients, AudioSource, Inbox, serveInbox } from "./output-registry.ts";
 
@@ -20,7 +22,7 @@ import { providers as servers } from "./providers/servers/index.ts";
 
 const audioId = "anulman.audio" as PluginName;
 const audioNames = [audioId];
-const providers = [...cloud, ...servers];
+const providers = origins.length ? [...cloud, ...servers] : cloud;
 function Note() {
 	return (
 		<svg
@@ -43,6 +45,7 @@ export default defineFacet((host, self) => {
 	inspect(host, self);
 	const player = new Player();
 	const panel = new AccessPanel();
+	installAccessCard(self, panel);
 	const memory = new Memory(player);
 	const key = Object.freeze({ audio: output.commit, provider });
 	const portFor = serveInbox(host);
@@ -150,15 +153,9 @@ export default defineFacet((host, self) => {
 	}
 	function Editor({ person }: { person: string }) {
 		const state = useMemory(memory, person);
-		useSyncExternalStore(player.subscribe, player.snapshot);
 		return (
 			<RememberContext.Provider value={state}>
-				<Music
-					player={player}
-					person={person}
-					providers={providers}
-					access={<AccessSettings panel={panel} person={person} />}
-				/>
+				<Music player={player} person={person} providers={providers} />
 			</RememberContext.Provider>
 		);
 	}
@@ -170,18 +167,22 @@ export default defineFacet((host, self) => {
 		useMemory(memory, person);
 		const connected = useRegistry(PageConnection) === "connected";
 		useSyncExternalStore(player.subscribe, player.snapshot);
-		if (!player.belongsTo(person) || !player.library?.tracks.length) return null;
+		const saved = useHasSavedAccess(person);
+		const library = player.library;
+		if (library && !player.belongsTo(person)) return null;
 		return (
 			<>
-				<Mini player={player} person={person} icon={<Note />} />
-				{where.session && where.conversation !== undefined && (
+				<Mini player={player} icon={<Note />} visible={!!library?.tracks.length || saved}>
+					<AccessStatus panel={panel} person={person} session={where.session} conversation={where.conversation} />
+				</Mini>
+				{!!library?.tracks.length && where.session && where.conversation !== undefined && (
 					<CommandControls
 						connected={connected}
 						player={player}
 						panel={panel}
 						key={`${person}:${player.generation}`}
 						person={person}
-						library={player.library.remembered && memory.person === person ? libraryId(memory.value) : undefined}
+						library={library.remembered && memory.person === person ? libraryId(memory.value) : undefined}
 						session={where.session}
 						conversation={where.conversation}
 					/>
