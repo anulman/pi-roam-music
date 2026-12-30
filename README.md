@@ -13,8 +13,8 @@ pi-roam plugin install https://github.com/anulman/pi-roam-music
 Install [Audio](https://github.com/anulman/pi-roam-audio) to stream tracks from your local library, Dropbox or a personal server and use native playback controls. Voice is optional. With no Voice or with stock Voice, use **Play**. For shared playback and speech ducking, use the matching [Voice build](https://github.com/anulman/pi-roam-voice) instead of stock Voice. Install by exact HTTPS commit:
 
 ```text
-https://github.com/anulman/pi-roam-audio@0897aa8a278ec128981dfe92e733ea5be4865914
-https://github.com/anulman/pi-roam-voice@15fdbac3cef744055fb05daa96253d22cf5fa0ba
+https://github.com/anulman/pi-roam-audio@af1d41786fe3c4ad28c211d370395fd986b3e4d6
+https://github.com/anulman/pi-roam-voice@5a8a5778636e6f8aae98d55530ba53f35f94ff5e
 ```
 
 For Music use `https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA` with the exact commit you reviewed. When Audio is absent, you can still play a selected local file manually in the foreground. Music does not switch to a second player if Audio is disabled, incompatible or disconnected. Installing a plugin grants it access to your Pi. Wait until calls are idle because plugin changes can disconnect open pages.
@@ -105,7 +105,7 @@ For a development checkout run `npm install --ignore-scripts`, `npm run check`, 
 
 For chat-controlled diagnostics, install [Pi Roam PlugDebug](https://github.com/anulman/pi-roam-plugdebug) using this exact source:
 
-`https://github.com/anulman/pi-roam-plugdebug@bd3a0b6f7de96bb0850577329a112dbabaf74afe`
+`https://github.com/anulman/pi-roam-plugdebug@49a9924f6a4e414c17d8ce65f199993329347e64`
 
 Collection is off by default. Ask the assistant to turn on debug mode, reproduce the issue, then ask it to read the events. The local buffer rolls over after three minutes. Events read into chat may remain in the conversation after collection stops.
 
