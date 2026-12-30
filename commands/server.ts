@@ -23,7 +23,7 @@ import { allowAudio } from "../http.ts";
 import { output } from "../output-pins.ts";
 import { AudioSource } from "../output-registry.ts";
 import { music, remembered } from "../plugin.ts";
-import { Grant, requestLimit, trackLimit } from "./access.ts";
+import { Grant } from "./access.ts";
 import { libraryId } from "./consent.ts";
 import { DuckRequest, MusicPermissions, MusicReceiver, MusicSender, type Saved, SharedRequest } from "./contract.ts";
 import { settingRequest } from "./duck-request.ts";
@@ -81,21 +81,12 @@ class Ledger {
 		if (
 			create &&
 			!this.db
-				.prepare("INSERT OR IGNORE INTO grants(id,owner,session,scope,requests,tracks) VALUES(?,?,?,?,?,?)")
-				.run(id, owner, digest(session), scope, requestLimit, trackLimit).changes
+				.prepare("INSERT OR IGNORE INTO grants(id,owner,session,scope,requests,tracks) VALUES(?,?,?,?,0,0)")
+				.run(id, owner, digest(session), scope).changes
 		)
 			return;
-		const row = this.db
-			.prepare("SELECT requests,tracks FROM grants WHERE id=? AND scope=? AND revoked=0")
-			.get(id, scope);
-		if (!row) return;
-		const spend = this.db.prepare(`UPDATE grants SET requests=requests-?, tracks=tracks-?
-    WHERE id=? AND scope=? AND revoked=0 AND requests>=? AND tracks>=?`);
-		return new Grant(
-			Number(row.requests),
-			Number(row.tracks),
-			(requests, tracks) => spend.run(requests, tracks, id, scope, requests, tracks).changes === 1,
-		);
+		const current = this.db.prepare("SELECT 1 FROM grants WHERE id=? AND scope=? AND revoked=0");
+		return () => !!current.get(id, scope);
 	}
 }
 
@@ -231,6 +222,7 @@ export default defineFacet((host, self) => {
 			const revoked = self.writable(false);
 			let receiver: ReturnType<typeof players.connect>;
 			let saved: Saved | undefined;
+			let current: (() => boolean) | undefined;
 			function close() {
 				receiver?.close();
 				receiver = undefined;
@@ -241,14 +233,16 @@ export default defineFacet((host, self) => {
 				revoked.set(true);
 			}
 			const allowed = () =>
-				!revoked.value && personal(persons.value, person) && (!saved || (!!ledger && matches(saved.library)));
+				!revoked.value &&
+				personal(persons.value, person) &&
+				(!saved || (!!ledger && matches(saved.library) && !!current?.()));
 			function attach(record?: Saved, create = false) {
 				if (receiver || !allowed() || players.has(destination)) return false;
 				if (record && !matches(record.library)) return false;
-				const grant = record ? ledger?.open(record, person, session, destination, create) : new Grant();
-				if (!grant) return false;
+				current = record && ledger?.open(record, person, session, destination, create);
+				if (record && !current?.()) return false;
 				saved = record;
-				receiver = players.connect(destination, allowed, (id) => pending.set(id), grant);
+				receiver = players.connect(destination, allowed, (id) => pending.set(id), new Grant());
 				if (receiver && saved) ledger?.active.set(digest(saved.id), revoke);
 				return !!receiver;
 			}

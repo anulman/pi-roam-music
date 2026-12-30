@@ -89,7 +89,9 @@ If the page loses its connection to Pi, chat control ends. A muted Voice session
 
 Use **Revoke music access** in Settings → Music or **Revoke remembered music access** in Music. This ends sharing, agent control and agent-started playback. It does not disconnect Dropbox or erase the queue. To stop playback and clear the queue, disconnect. Revoke cannot remove messages already sent. If revocation cannot be confirmed, close other tabs and check the connection to Pi.
 
-Ask by text or voice for a uniquely named track, a filtered album in track order, or queue changes. A tool acknowledgment means delivery, not proof of sound. No second microphone or transcript inspection. Each grant permits 24 search/queue requests and up to 100 new track handles. Handles expire on reconnect; the same track can count again. Reloading or a compatible upgrade does not reset saved limits. The local page slot stores a receipt and scope identifiers. Pi's plugin-owned SQLite ledger keeps only hashes, counters and revocation status, never queries or library contents.
+Ask by text or voice for a uniquely named track, a filtered album in track order, or queue changes. A tool acknowledgment means delivery, not proof of sound. No second microphone or transcript inspection. There is no cumulative search or queue allowance. Each response shows at most 20 tracks. Ask for specific music, not a library inventory. Music keeps temporary IDs for the 1,000 most recently shown tracks. Older IDs expire, as do all IDs on reconnect. An expired ID cannot target another track.
+
+Existing valid saved permissions work even if the previous allowance ran out. If you still see `budget`, update Music on the server and reload the page. No need to grant access again. The local page slot stores a receipt and scope identifiers. Pi's plugin-owned SQLite ledger keeps only hashes, unused legacy counters and revocation status, never queries or library contents.
 
 ## Installation and verification
 

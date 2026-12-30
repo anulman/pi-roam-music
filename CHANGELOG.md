@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+Music no longer cuts off an authorized chat after 24 requests or 100 tracks. Existing saved permissions still work unless revoked. Individual search and queue limits are unchanged.
+
 ## [0.18.0]
 
 Play selected files and personal server tracks through Audio in the main window. Dropbox streaming now requires FLAC and browser support for MediaSource or ManagedMediaSource. Audio can preload the first page of each neighboring track. Use Audio’s speaker choices during shared playback where supported.

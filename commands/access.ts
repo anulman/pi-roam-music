@@ -44,30 +44,14 @@ export function browserReply(command: Request, value: unknown): Reply {
 	}
 }
 
-export const requestLimit = 24;
-export const trackLimit = 100;
+const handleCapacity = 1000;
 export class Grant {
-	#requests: number;
-	#remaining: number;
-	#charge: (requests: number, tracks: number) => boolean;
-	constructor(
-		requests = requestLimit,
-		remaining = trackLimit,
-		charge: (requests: number, tracks: number) => boolean = () => true,
-	) {
-		this.#requests = requests;
-		this.#remaining = remaining;
-		this.#charge = charge;
-	}
-
 	#handles = new Map<string, string>();
 	#seen = new Map<string, string>();
 	#revision?: number;
-	prepare(command: Request): Request | { error: "invalid" | "budget" | "stale" } {
+	prepare(command: Request): Request | { error: "invalid" | "stale" } {
 		if (!validRequest(command)) return { error: "invalid" };
-		if (this.#requests <= 0 || !this.#charge(1, 0)) return { error: "budget" };
-		this.#requests--;
-		if (command.cmd === "search") return this.#remaining ? command : { error: "budget" };
+		if (command.cmd === "search") return command;
 		if (command.revision !== undefined && command.revision !== this.#revision) return { error: "stale" };
 		if (!command.ids) return command;
 		const ids: string[] = [];
@@ -83,18 +67,17 @@ export class Grant {
 		if ("error" in reply) return reply;
 		if ("revision" in reply) this.#revision = reply.revision;
 		if ("entries" in reply) {
-			const fresh = new Set(reply.entries.filter((e) => !this.#seen.has(e.id)).map((e) => e.id));
-			if (fresh.size > this.#remaining || (fresh.size > 0 && !this.#charge(0, fresh.size)))
-				return { error: "budget" };
-			this.#remaining -= fresh.size;
 			for (const item of reply.entries) {
-				let handle = this.#seen.get(item.id);
-				if (!handle) {
-					handle = crypto.randomUUID();
-					this.#seen.set(item.id, handle);
-					this.#handles.set(handle, item.id);
-				}
+				const handle = this.#seen.get(item.id) ?? crypto.randomUUID();
+				this.#seen.set(item.id, handle);
+				this.#handles.delete(handle);
+				this.#handles.set(handle, item.id);
 				item.id = handle;
+			}
+			while (this.#handles.size > handleCapacity) {
+				const [handle, id] = this.#handles.entries().next().value!;
+				this.#handles.delete(handle);
+				this.#seen.delete(id);
 			}
 		}
 		return reply;

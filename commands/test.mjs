@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
 import { MyPreferences } from "@earendil-works/pi-roam/v1/preferences";
@@ -306,13 +307,34 @@ test("unified consent, live revoke, cross-scope ids and stale revisions", async 
 	player.close();
 });
 
-test("bounded requests and distinct track budget", () => {
+test("authorized searches and queue operations do not exhaust a grant", () => {
 	const grant = new Grant();
-	for (let i = 0; i < 5; i++) assert.equal(grant.project(find, fixture(20)).entries.length, 20);
-	assert.deepEqual(grant.prepare(find), { error: "budget" });
-	const other = new Grant();
-	for (let i = 0; i < 24; i++) assert.deepEqual(other.prepare(find), find);
-	assert.deepEqual(other.prepare(find), { error: "budget" });
+	const folder = { cmd: "search", search: { directory: "Synthetic" } };
+	for (let i = 0; i < 30; i++) {
+		assert.deepEqual(grant.prepare(folder), folder);
+		const page = fixture(20);
+		const { entries } = grant.project(folder, page);
+		const edit = { cmd: "append", ids: entries.map((e) => e.id) };
+		assert.deepEqual(grant.prepare(edit), { cmd: "append", ids: page.entries.map((e) => e.id) });
+		assert.deepEqual(grant.prepare({ cmd: "inspect" }), { cmd: "inspect" });
+	}
+});
+
+test("the handle cache expires old ids without redirecting them or splitting duplicate entries", () => {
+	const grant = new Grant();
+	const page = fixture(20);
+	const [first, second] = grant.project(find, page).entries;
+	for (let i = 1; i < 50; i++) grant.project(find, fixture(20));
+	const recent = grant.project(find, { ...page, entries: [page.entries[0], page.entries[0]] });
+	assert.deepEqual(recent.entries, [first, first]);
+	grant.project(find, fixture(1));
+	const edit = (id) => grant.prepare({ cmd: "replace", ids: [id] });
+	assert.deepEqual(edit(first.id), { cmd: "replace", ids: [page.entries[0].id] });
+	assert.deepEqual(edit(second.id), { error: "stale" });
+	const next = grant.project(find, page).entries[1];
+	assert.notEqual(next.id, second.id);
+	assert.deepEqual(edit(next.id), { cmd: "replace", ids: [page.entries[1].id] });
+	assert.deepEqual(edit(second.id), { error: "stale" });
 });
 async function sessionFor(server, user) {
 	const pi = (await thingsStore(server.host, ctx)).pi;
@@ -429,7 +451,7 @@ async function respond(env, receiver, c, command, value) {
 	return sent;
 }
 
-test("stable counters but no reusable handles or request ids across server restarts", { timeout: 60000 }, async (t) => {
+test("exhausted legacy grants restore without reusing handles or request ids", { timeout: 60000 }, async (t) => {
 	const env = await contextFor(t),
 		{ saved } = env;
 	let previous, old;
@@ -439,6 +461,12 @@ test("stable counters but no reusable handles or request ids across server resta
 		previous = (await respond(env, receiver, c, find, fixturePage)).entries[0].id;
 		old = receiver.pending.value;
 	});
+	const db = new DatabaseSync(join(env.server.dataDir, "server", "anulman.music-grants.sqlite"));
+	try {
+		assert.equal(db.prepare("UPDATE grants SET requests=0, tracks=0 WHERE revoked=0").run().changes, 1);
+	} finally {
+		db.close();
+	}
 	await env.restart();
 	await env.run(async (receiver, c) => {
 		assert.equal(await receiver.restore(saved, c), true);
@@ -447,16 +475,17 @@ test("stable counters but no reusable handles or request ids across server resta
 		assert.deepEqual(await env.ask({ cmd: "replace", ids: [previous] }), { error: "stale" });
 		const newHandle = (await respond(env, receiver, c, find, fixturePage)).entries[0].id;
 		assert.notEqual(newHandle, previous);
-		for (let i = 0; i < 3; i++) assert.equal((await respond(env, receiver, c, find, fixture(20))).entries.length, 20);
-		assert.deepEqual(await env.ask(find), { error: "budget" });
+		for (let i = 0; i < 25; i++) {
+			const page = await respond(env, receiver, c, find, fixture(5));
+			assert.equal(page.entries.length, 5);
+		}
+		const inspected = { ...state, entries: [], offset: 0 };
+		assert.deepEqual(await respond(env, receiver, c, { cmd: "inspect" }, inspected), inspected);
+		assert.equal(await env.forget(saved.id), true);
+		assert.deepEqual(await env.ask(find), { error: "not_shared" });
 	});
 	await env.restart();
-	await env.run(async (receiver, c) => {
-		assert.equal(await receiver.restore(saved, c), true);
-		assert.deepEqual(await env.ask(find), { error: "budget" });
-		for (let i = 0; i < 16; i++) assert.deepEqual(await env.ask({ cmd: "clear", revision: 1 }), { error: "stale" });
-		assert.deepEqual(await env.ask({ cmd: "inspect" }), { error: "budget" });
-	});
+	await env.run(async (receiver, c) => assert.equal(await receiver.restore(saved, c), false));
 });
 
 test("personal role loss invalidates remembered grants even without active player", { timeout: 60000 }, async (t) => {
