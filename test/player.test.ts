@@ -237,3 +237,29 @@ test("waiting labels identify the playback stage without rendering provider erro
 	output.report("error");
 	assert.equal(p.error, "This track cannot be streamed in this browser.");
 });
+
+test("only a fresh Resume reopens a failed stream at its last position", () => {
+	const p = new Player();
+	const output = bind(p);
+	p.connect("owner", { name: "Synthetic", tracks: [track("a")] }, p.generation);
+	p.control({ cmd: "replace", ids: ["a", "a"] });
+	assert.equal(p.select(1), true);
+	const initial = output.items!.current;
+	const plays = () => output.commands.filter((item) => item.type === "play");
+	const revision = p.queue.revision;
+	for (const reason of ["unsupported", "denied"]) {
+		output.state.reason = reason;
+		output.report("error", 11);
+		assert.deepEqual(p.control({ cmd: "resume" }), { error: "unavailable" });
+	}
+	output.state.reason = "stream";
+	output.report("error", 11);
+	assert.equal(plays().length, 1);
+	assert.deepEqual(p.control({ cmd: "resume" }), { accepted: true });
+	assert.equal(initial.available?.(), false);
+	assert.equal(p.queue.revision, revision);
+	assert.equal(p.queue.current, 1);
+	assert.equal(plays().at(-1)?.offset, 11);
+	assert.deepEqual(p.control({ cmd: "resume" }), { error: "unavailable" });
+	assert.equal(plays().length, 2);
+});
