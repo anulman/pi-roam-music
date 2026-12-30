@@ -207,3 +207,28 @@ test("refresh reconciles removed files, preserves a paused cue and never expands
 	assert.equal(p.queue.entries.length, 0);
 	p.disconnect();
 });
+
+test("waiting labels identify the playback stage without rendering provider errors", () => {
+	const p = new Player();
+	const output = bind(p);
+	p.connect("owner", { name: "demo", tracks: [track("A")] }, 0);
+	p.playOnly(p.library!.tracks[0]);
+	for (const [reason, expected] of [
+		["opening", "Opening browser audio…"],
+		["header", "Waiting for track data…"],
+		["append", "Buffering audio…"],
+		["submitted", "Waiting for playback to start…"],
+		["not public", "Loading…"],
+	]) {
+		output.state.reason = reason;
+		output.report("loading");
+		assert.equal(p.loading, expected);
+		assert.equal(p.error, "");
+	}
+	output.report("error");
+	assert.equal(p.loading, "");
+	assert.equal(p.error, "Could not play this track.");
+	output.state.reason = "unsupported";
+	output.report("error");
+	assert.equal(p.error, "This track cannot be streamed in this browser.");
+});

@@ -192,10 +192,40 @@ export class Player {
 		if (phase === "loading" || phase === "playing" || phase === "error") return phase;
 		return this.#talk ? "talking" : "paused";
 	}
+	get loading() {
+		if (this.phase !== "loading") return "";
+		switch (this.#active?.reason) {
+			case "opening":
+				return "Opening browser audio…";
+			case "header":
+			case "frames":
+				return "Waiting for track data…";
+			case "init":
+			case "append":
+				return "Buffering audio…";
+			case "submitted":
+				return "Waiting for playback to start…";
+			default:
+				return "Loading…";
+		}
+	}
 	get error() {
 		if (this.#message) return this.#message;
 		if (this.waitingForOutput) return "Playback suspended by the system.";
-		if (this.phase === "error") return "Could not play this track.";
+		if (this.phase === "error") {
+			switch (this.#active?.reason) {
+				case "unsupported":
+					return "This track cannot be streamed in this browser.";
+				case "stream":
+					return "Could not load or buffer this stream.";
+				case "media":
+					return "The browser could not play this media.";
+				case "denied":
+					return "The browser did not start playback.";
+				default:
+					return "Could not play this track.";
+			}
+		}
 		return "";
 	}
 	get position() {

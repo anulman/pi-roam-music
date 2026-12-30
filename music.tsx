@@ -147,6 +147,7 @@ export function Mini({ player, person, icon }: { player: Player; person: string;
 						</Popover.Title>
 						{player.track && <NowPlaying player={player} compact />}
 						{player.error && <span className={styles.reason}>{player.error}</span>}
+						{player.loading && <small>{player.loading}</small>}
 						<div className={styles.actions}>
 							{(player.track || count > 0) && <Controls player={player} />}
 							<button
@@ -281,7 +282,7 @@ export function Music({
 					<output>
 						{player.error ||
 							{
-								loading: "Loading…",
+								loading: player.loading,
 								playing: "Playing",
 								paused: "Paused",
 								talking: "Paused for conversation",
