@@ -13,8 +13,8 @@ pi-roam plugin install https://github.com/anulman/pi-roam-music
 Install [Audio](https://github.com/anulman/pi-roam-audio) to stream tracks from your local library, Dropbox or a personal server and use native playback controls. Voice is optional. With no Voice or with stock Voice, use **Play**. For shared playback and speech ducking, use the matching [Voice build](https://github.com/anulman/pi-roam-voice) instead of stock Voice. Install by exact HTTPS commit:
 
 ```text
-https://github.com/anulman/pi-roam-audio@e44db315367f1c4ccc14507f8e62bc7d548c70af
-https://github.com/anulman/pi-roam-voice@3856b59300f55136293f30a47008514bae1d33e4
+https://github.com/anulman/pi-roam-audio@cdeeb0dce24cd87672dad4729e1c41e4d177e425
+https://github.com/anulman/pi-roam-voice@a918b05be50205d8978c5ebfc68da14eaee3d416
 ```
 
 For Music use `https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA` with the exact commit you reviewed. When Audio is absent, you can still play a selected local file manually in the foreground. Music does not switch to a second player if Audio is disabled, incompatible or disconnected. Installing a plugin grants it access to your Pi. Wait until calls are idle because plugin changes can disconnect open pages.
