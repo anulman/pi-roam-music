@@ -3,7 +3,7 @@ import { PageConnection, useAction, useHeld, useRegistry, useWorkspace } from "@
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Jukebox, type JukeView } from "./commands/jukebox.ts";
 import { RemoteControls } from "./commands/jukebox-action.tsx";
-import { type Action, command, type Listening, occurrence } from "./jukebox-client.ts";
+import { type Action, command, type Listening, occurrence, type ReturnCue } from "./jukebox-client.ts";
 import { Control, clock, Sleeve, Timeline } from "./now-playing.tsx";
 import { AudioSource } from "./output-registry.ts";
 import styles from "./player.module.css";
@@ -60,10 +60,10 @@ function useRoom(session: SessionId, tab: string) {
 
 export function Playback({ player }: { player: Player }) {
 	useSyncExternalStore(player.subscribe, player.snapshot);
-	const listener = player.listener;
-	return listener && player.available ? (
-		<Follow key={listener.output.tab} player={player} listener={listener} />
-	) : null;
+	if (!player.available) return null;
+	return [player.listener, player.candidate].map(
+		(listener) => listener && <Follow key={listener.output.tab} player={player} listener={listener} />,
+	);
 }
 function Follow({ player, listener }: { player: Player; listener: Listening }) {
 	const tab = listener.output.tab;
@@ -83,6 +83,23 @@ function Follow({ player, listener }: { player: Player; listener: Listening }) {
 		});
 	}, [box, view, failed, delta, listener, player, overlap, tab, version]);
 	return null;
+}
+function Resume({ player, cue, person }: { player: Player; cue: ReturnCue; person: string }) {
+	const session = useWorkspace(cue.session, ["info"]);
+	const { view, failed, delta } = useRoom(cue.session, player.pairs(cue.session).tab);
+	if (!view || failed || delta === undefined || session.kind !== "ready" || !player.canReturn(cue, view)) return null;
+	return (
+		<button
+			type="button"
+			onClick={(event) => {
+				if (!event.nativeEvent.isTrusted || !player.belongsTo(person) || !player.canReturn(cue, view)) return;
+				void player.devices()?.prepare(event.nativeEvent);
+				player.join(cue.session, view);
+			}}
+		>
+			Resume {session.held.data.info.name || "previous session"}
+		</button>
+	);
 }
 function Clock({
 	view,
@@ -201,6 +218,7 @@ function QueuePanel({
 	const [search, setSearch] = useState("");
 	const listener = player.listener;
 	const here = listener?.session === session;
+	const candidate = player.candidate;
 	const switchHint = useId();
 	const localPicker = useRef<HTMLSelectElement>(null);
 	useLayoutEffect(() => {
@@ -286,6 +304,12 @@ function QueuePanel({
 			)}
 			{privateView && children}
 			{(notice || player.jukeboxError) && <small role="alert">{notice || player.jukeboxError}</small>}
+			{player.resumeCue && <Resume player={player} cue={player.resumeCue} person={person} />}
+			{candidate && (
+				<button type="button" onClick={() => player.leave(candidate)}>
+					Cancel switch
+				</button>
+			)}
 			{row && !privateView && (
 				<>
 					<Sleeve
@@ -327,7 +351,12 @@ function QueuePanel({
 								icon="play"
 								aria-describedby={viewing ? switchHint : undefined}
 								disabled={
-									pending || !paired || !player.playable(paired) || !player.available || !player.hasOutput
+									pending ||
+									!!candidate ||
+									!paired ||
+									!player.playable(paired) ||
+									!player.available ||
+									!player.hasOutput
 								}
 								onClick={(e) => {
 									if (!e.nativeEvent.isTrusted || !player.belongsTo(person)) return;
@@ -359,7 +388,8 @@ function QueuePanel({
 					</div>
 					{viewing && (
 						<small className={styles.hint} id={switchHint}>
-							Playing here pauses {listening} on this device.
+							Playing here pauses {listening} on this device. If playback fails after switching, tap Resume to go
+							back.
 						</small>
 					)}
 					{view.joined > 0 && controls}

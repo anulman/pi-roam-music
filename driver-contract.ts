@@ -96,7 +96,9 @@ export interface Driver extends EventTarget {
 	): void;
 	readonly signal: AbortSignal;
 	supports?(mime: string, source: "blob" | "range"): boolean;
-	listen?(view: TransportView): Listener | undefined;
+	listen?(view: TransportView, prior?: Listener): Listener | undefined;
+	acceptsFlac?(header: Uint8Array): boolean;
+	preparedRoute?(): Snapshot["route"];
 	position?(view: Clock, duration: number, now: number): number;
 	snapshot(): Snapshot;
 	continueAfterGap?(id: string): void;

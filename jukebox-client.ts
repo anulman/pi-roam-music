@@ -14,8 +14,21 @@ export function selection(view: JukeView) {
 	const row = view.queue[view.index];
 	if (row) return { ...view, key: occurrence(row), duration: row.duration };
 }
-export type Listening = { session: SessionId; pairs: Pairings; output: Listener };
+export type Listening = { session: SessionId; pairs: Pairings; output: Listener; view: JukeView };
 
+export type ReturnCue = { session: SessionId; view: JukeView; track: Track };
+export function sameCue(before: JukeView, current: JukeView) {
+	const row = current.queue[current.index];
+	return (
+		!!row &&
+		before.guard === current.guard &&
+		before.barrier === current.barrier &&
+		occurrence(before.queue[before.index]) === occurrence(row)
+	);
+}
+export function unchanged(before: JukeView, current: JukeView) {
+	return sameCue(before, current) && before.epoch === current.epoch && before.revision === current.revision;
+}
 export class Pairings {
 	tab = crypto.randomUUID();
 	privateView = false;

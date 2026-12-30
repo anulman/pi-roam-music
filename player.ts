@@ -5,7 +5,7 @@ import { diag } from "./diagnostics.ts";
 import { discover, filterTracks } from "./discovery.ts";
 import type { Driver } from "./driver-contract.ts";
 import { SpeechPolicy } from "./duck.ts";
-import { type Listening, Pairings, selection } from "./jukebox-client.ts";
+import { type Listening, Pairings, type ReturnCue, sameCue, selection, unchanged } from "./jukebox-client.ts";
 import { limit, selectedFiles, trackMime } from "./local.ts";
 import type { Library, Track } from "./provider.ts";
 import { Expired } from "./providers/cloud/dropbox.ts";
@@ -13,6 +13,20 @@ import { Queue } from "./queue.ts";
 import { QueueJournal, type QueueStore, restoreQueue } from "./queue-memory.ts";
 import { WindowedQueue } from "./selection.ts";
 import { source } from "./source.ts";
+import { prepareSwitch, switchRoute } from "./switch-source.ts";
+
+type Switch = {
+	prior: Listening;
+	from: ReturnCue;
+	target: Listening;
+	track: Track;
+	timeout: ReturnType<typeof setTimeout>;
+	deadline: number;
+	route: ReturnType<typeof switchRoute>;
+	lease?: string;
+	file?: ReturnType<typeof source>;
+	ready: boolean;
+};
 
 type Phase = "idle" | "buffering" | "loading" | "playing" | "paused" | "talking" | "error";
 type Result = Reply | { accepted: true };
@@ -73,6 +87,7 @@ export class Player {
 		if (this.#offline === !connected) return;
 		this.#offline = !connected;
 		if (!connected) {
+			this.#discardSwitch();
 			this.#epoch++;
 			this.#token++;
 			this.#reads.abort();
@@ -94,6 +109,10 @@ export class Player {
 		this.#revalidate();
 	}
 	guard(value: string) {
+		if (this.#guard !== value && (this.#switch || this.resumeCue || this.#startingFrom)) {
+			this.#discardSwitch();
+			this.#notify();
+		}
 		this.#guard = value;
 	}
 	get checking() {
@@ -174,6 +193,34 @@ export class Player {
 	}
 	devices = () => this.#driver?.devices;
 	listener?: Listening;
+	#switch?: Switch;
+	#startingFrom?: ReturnCue;
+	resumeCue?: ReturnCue;
+	get candidate() {
+		return this.#switch?.target;
+	}
+	#discardSwitch() {
+		const pending = this.#switch;
+		if (pending) {
+			this.#switch = undefined;
+			clearTimeout(pending.timeout);
+			pending.file?.close();
+			pending.target.output.release();
+		}
+		this.#startingFrom = undefined;
+		this.resumeCue = undefined;
+	}
+	canReturn(cue: ReturnCue, view: JukeView) {
+		return (
+			this.resumeCue === cue &&
+			!this.listener &&
+			this.available &&
+			sameCue(cue.view, view) &&
+			this.pairs(cue.session).resolve(view.queue[view.index], this.library) === cue.track &&
+			this.playable(cue.track)
+		);
+	}
+
 	readonly #pairings = new Map<string, Pairings>();
 	pairs(session: string) {
 		let pairs = this.#pairings.get(session);
@@ -212,26 +259,82 @@ export class Player {
 			this.refreshing
 		)
 			return false;
-		if (prior) this.#reset();
-		const output = this.#driver?.listen?.(initial);
-		if (!output) {
-			if (prior) {
-				this.jukeboxError = "Playback paused. Check the output and tap Play here to join.";
-				this.#notify();
-			}
-			return false;
-		}
-		if (!prior) {
+		if (this.#switch) return false;
+		const from = prior?.pairs.resolve(prior.view.queue[prior.view.index], this.library);
+		if (prior && (!from || !prior.output.active || this.sharedState?.phase !== "playing")) return false;
+		const output = this.#driver.listen(initial, prior?.output);
+		if (!output) return false;
+		const target = { session, pairs, output, view };
+		if (prior && from) {
+			this.#switch = {
+				prior,
+				target,
+				from: { session: prior.session, view: prior.view, track: from },
+				track,
+				ready: false,
+				deadline: performance.now() + 15000,
+				route: switchRoute(this.#driver),
+				timeout: setTimeout(
+					() => this.leave(target, "Switch timed out. Check the recording and try again."),
+					15000,
+				),
+			};
+		} else {
 			this.checkpoint();
 			this.#reset();
+			this.listener = target;
 		}
 		this.jukeboxError = "";
-		this.listener = { session, pairs, output };
 		this.#notify();
 		return true;
 	}
+	#preflight(pending: Switch, view: JukeView) {
+		const { prior, from, target, track } = pending;
+		if (
+			this.listener !== prior ||
+			!prior.output.active ||
+			this.sharedState?.phase !== "playing" ||
+			performance.now() >= pending.deadline ||
+			!view.lease ||
+			(pending.lease !== undefined && pending.lease !== view.lease) ||
+			!unchanged(from.view, prior.view) ||
+			prior.pairs.resolve(prior.view.queue[prior.view.index], this.library) !== from.track ||
+			!unchanged(target.view, view) ||
+			target.pairs.resolve(view.queue[view.index], this.library) !== track ||
+			!this.playable(track) ||
+			!this.#driver ||
+			pending.route !== switchRoute(this.#driver)
+		) {
+			this.leave(target, "Session changed. Check the queue before switching.");
+			return false;
+		}
+		if (!pending.file) {
+			pending.lease = view.lease;
+			const open = async (driver: Driver) => {
+				pending.file = source(track, this.#permission);
+				await prepareSwitch(pending.file.item, driver, this.#reads.signal);
+			};
+			void open(this.#driver).then(
+				() => {
+					if (this.#switch !== pending) return;
+					pending.ready = true;
+					this.#notify();
+				},
+				() => this.leave(target, "Could not open that recording. Check the file or pairing."),
+			);
+		}
+		return pending.ready;
+	}
 	follow(listener: Listening, view: JukeView, now: number) {
-		if (listener !== this.listener || !this.available) return;
+		if (!this.available) return;
+		const pending = this.#switch;
+		const staging = pending?.target === listener ? pending : undefined;
+		if (staging) {
+			if (!this.#preflight(staging, view)) return;
+		} else if (listener !== this.listener) return;
+		else if (pending && !unchanged(pending.from.view, view))
+			this.leave(pending.target, "Session changed. Check the queue before switching.");
+		listener.view = view;
 		const selected = selection(view);
 		const changed = listener.output.active ? "" : "Session changed. Play here to join again.";
 		const track = listener.pairs.resolve(view.queue[view.index], this.library);
@@ -240,17 +343,35 @@ export class Player {
 			return this.leave(listener, "Pair this track with a playable local file to listen.");
 		return listener.output.advance(selected, now, {
 			start: (offset) => {
-				if (this.listener !== listener || !listener.output.active || !this.available) return false;
-				this.#shared?.close();
-				this.#shared = source(track, this.#permission);
+				if (!listener.output.active || !this.available) return false;
+				if (staging) {
+					if (this.#switch !== staging || this.listener !== staging.prior || !staging.file) return false;
+					this.#switch = undefined;
+					clearTimeout(staging.timeout);
+					this.#startingFrom = staging.from;
+					this.listener = listener;
+					this.#shared?.close();
+					this.#shared = staging.file;
+					this.#notify();
+				} else {
+					if (this.listener !== listener) return false;
+					this.#shared?.close();
+					this.#shared = source(track, this.#permission);
+				}
 				return this.#driver?.dispatch({ type: "play", selection: { current: this.#shared.item }, offset }) ?? false;
 			},
-			leave: (message) => this.leave(listener, message ?? changed),
+			leave: (message) => {
+				const resume = this.listener === listener && message ? this.#startingFrom : undefined;
+				this.leave(listener, message ?? changed, resume);
+			},
 		});
 	}
-	leave(listener: Listening, message = ""): undefined {
-		if (this.listener !== listener) return;
-		this.#reset();
+	leave(listener: Listening, message = "", resume?: ReturnCue): undefined {
+		if (this.#switch?.target === listener) this.#discardSwitch();
+		else if (this.listener === listener) {
+			this.#reset();
+			this.resumeCue = resume;
+		} else return;
 		this.jukeboxError = message;
 		this.#notify();
 	}
@@ -321,6 +442,8 @@ export class Player {
 	#change = () => {
 		const snapshot = this.#driver?.snapshot();
 		const window = this.#window;
+		if (this.#startingFrom && this.sharedState?.phase === "playing") this.#startingFrom = undefined;
+		if (this.#switch && this.sharedState?.phase !== "playing") this.#discardSwitch();
 		if (
 			this.listener &&
 			this.#shared &&
@@ -454,6 +577,7 @@ export class Player {
 	checkpoint = () => this.#journal?.checkpoint(this.queue, this.#seconds);
 	lifecycle = () => this.checkpoint();
 	#reset(stop = true) {
+		this.#discardSwitch();
 		this.#formatError = "";
 		this.#token++;
 		const window = this.#window;
@@ -722,6 +846,8 @@ export class Player {
 		if (!this.track) this.queue.cue(0);
 		if (this.phase === "playing" || this.phase === "loading") return true;
 		this.#message = "";
+		this.resumeCue = undefined;
+		this.jukeboxError = "";
 		this.#talk = false;
 		if (this.#active?.phase === "error") this.#reset();
 		this.#agent = authorized;

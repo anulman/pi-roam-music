@@ -97,7 +97,13 @@ Music plays at normal speed (1×), including queues saved at another speed. Volu
 
 Drag the six dots beside a track to move it. To scroll, start on the row instead of the handle. With the handle focused, press Space or Enter, move with ↑/↓, Home or End, then press Space or Enter to drop. Escape cancels. If the queue changes during a move, start over.
 
-Viewing a different session doesn’t move playback. For example, while listening to Alpha, open Bravo’s queue, choose **Pair to play** if needed, then tap **Play Bravo here**. Music checks the pairing first, then leaves Alpha on this device only. If Bravo refuses the switch, playback stays paused. Check the queue and tap Play again. To revoke temporary chat access, return to the music note in the chat where you granted it.
+Viewing a different session doesn’t move playback. For example, while listening to Alpha, open Bravo’s queue, choose **Pair to play** if needed, then tap **Play Bravo here**. Alpha keeps playing while Music checks your recording and asks Bravo to join. Use **Cancel switch** to stay on Alpha. If the checks fail or take longer than 15 seconds, Music cancels the switch. This does not affect other listeners.
+
+Music reads a short prefix of a local file. A server may need to send a range or even the whole track (up to 64 MiB) before you hear anything, and may count the request as a play even if you cancel. Bravo can briefly show a buffering listener and disable **Reset** during admission.
+
+There is only one player. If decoding or browser permission fails after Bravo takes over, Music won’t restart Alpha on its own. **Resume Alpha** rejoins at the current position if you still have access and the same recording is selected and paired. Otherwise, reopen Alpha to check the queue. During loading, the lock screen may show paused. Pause or Stop cancels startup if the OS delivers the action. Use **Pause here** in the panel if in doubt.
+
+To revoke temporary chat access, return to the music note in the chat where you granted it.
 
 If all listeners disconnect, the clock freezes. After a brief interruption a previously playing tab may follow a new selection if access is still valid and that entry is already paired. Otherwise check your pairing and tap **Play here**. Reloading loses this tab's pairings. A shared queue is not a backup of your library.
 
