@@ -35,7 +35,15 @@ export type DriverCommand =
 	| { type: "pause" | "stop" | "next" | "previous" }
 	| { type: "seek"; position: number }
 	| { type: "queue"; selection: Selection }
-	| { type: "configure"; ranges?: boolean; lock: boolean; shared: boolean; duck: boolean; quiet: boolean };
+	| {
+			type: "configure";
+			ranges?: boolean;
+			lock: boolean;
+			shared: boolean;
+			idleVoice?: boolean;
+			duck: boolean;
+			quiet: boolean;
+	  };
 export type DriverEvent = CustomEvent<Snapshot>;
 export type DriverEventName =
 	| "change"

@@ -13,8 +13,8 @@ pi-roam plugin install https://github.com/anulman/pi-roam-music
 Install [Audio](https://github.com/anulman/pi-roam-audio) to stream tracks from your local library, Dropbox or a personal server and use native playback controls. Voice is optional. With no Voice or with stock Voice, use **Play**. For shared playback and speech ducking, use the matching [Voice build](https://github.com/anulman/pi-roam-voice) instead of stock Voice. Install by exact HTTPS commit:
 
 ```text
-https://github.com/anulman/pi-roam-audio@13555b6e37d075226ae95d91e0fa89cc11db8720
-https://github.com/anulman/pi-roam-voice@62d518bc27cad3087695794c7f150d8e821e3253
+https://github.com/anulman/pi-roam-audio@68112d3a0aa644ff3b7ae404f880495a8a69e126
+https://github.com/anulman/pi-roam-voice@2565e2ad0b7ca5b0088c5f58556f5e07b2740938
 ```
 
 For Music use `https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA` with the exact commit you reviewed. When Audio is absent, you can still play a selected local file manually in the foreground. Music does not switch to a second player if Audio is disabled, incompatible or disconnected. Installing a plugin grants it access to your Pi. Wait until calls are idle because plugin changes can disconnect open pages.
@@ -112,3 +112,5 @@ Collection is off by default. Ask the assistant to turn on debug mode, reproduce
 Music works without PlugDebug. When PlugDebug is absent, Pi Roam reports the optional `anulman.debug.catalog` contribution as `registry_undeclared` on the server and ignores it. This does not prevent music commands or grant access to the library.
 
 For authorized Dropbox playback, `music.range.current-*`, `prefetch-*` and `warm-*` distinguish direct active-track reads, same-track decoded lookahead and adjacent head warming. `request` is an authorized fetch attempt, `response` a successful HTTP response, `body` entry into body consumption after header checks, and `validated` the complete, exact range. `abort` and `failed` are distinct. These first-occurrence codes repeat at most once per three minutes. `music.more.validated` reports repeated non-warm completions at most once per 30 seconds. No metadata scans, range values, filenames, headers or credentials are included. Read promptly: PlugDebug returns the most recent 96 events and may omit earlier markers.
+
+This protected diagnostic build lets Audio prepare a Voice-only player even before a library is available when shared output is enabled. While backgrounded, Voice can use silent MP3 playback until the page returns or the user initiates music. No track, queue entry or library grant is created. Headset unmute requires confirmation in Voice in this build.

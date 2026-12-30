@@ -202,6 +202,7 @@ export class Player {
 		pair.driver.dispatch({
 			type: "configure",
 			shared: this.#opted && (allowed || restoring),
+			...(this.#opted && !this.library && !restoring && !allowed ? { idleVoice: true } : {}),
 			ranges: restoring || (allowed && this.library?.ranges === true),
 			duck: allowed && this.speech.enabled,
 			quiet: this.speech.quiet,
@@ -493,8 +494,10 @@ export class Player {
 			}
 			case "pause":
 			case "talk": {
-				if (!this.track || (cmd === "talk" && this.phase !== "playing" && this.phase !== "loading"))
+				if (!this.track || (cmd === "talk" && this.phase !== "playing" && this.phase !== "loading")) {
+					if (this.#driver?.snapshot().phase === "idle") this.#driver.dispatch({ type: "pause" });
 					return unavailable;
+				}
 				this.pause(cmd === "talk");
 				break;
 			}
