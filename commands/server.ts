@@ -85,7 +85,12 @@ export default defineFacet((host, self) => {
 		(_params, _who, _access, live) => {
 			const runtime = live.registry(ServerRuntime);
 			const sources = live.follow((observer, ctx) => runtime.value.plugins.sources.listed(observer, ctx));
+			const preference = live.get(MyPreferences, { key: remembered.name }).current;
+			const guard = live.writable(crypto.randomUUID());
+			live.on(preference, () => guard.set(crypto.randomUUID()));
 			return {
+				guard: live.derive([guard], ([value]) => value),
+				verify: async ({ guard: previous }) => previous === guard.value && approvedAudio(sources.value),
 				allowed: live.derive([sources], ([list]) => approvedAudio(list)),
 				absent: live.derive(
 					[sources],
@@ -93,7 +98,10 @@ export default defineFacet((host, self) => {
 				),
 			};
 		},
-		{ admit: (_params, who) => constant(who.kind === "person" ? allow({}) : deny("Personal player only")) },
+		{
+			linger: 30000,
+			admit: (_params, who) => constant(who.kind === "person" ? allow({}) : deny("Personal player only")),
+		},
 	);
 	const players = channels();
 	let ledger: Ledger | undefined;

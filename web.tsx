@@ -1,9 +1,9 @@
 import { contribute, defineFacet, type PluginName, plugin, Translations } from "@earendil-works/pi-roam/v1";
-import { PageConnection, pageHold, useHeld, useMe, useRegistry } from "@earendil-works/pi-roam/v1/web";
+import { PageConnection, pageHold, useAction, useHeld, useMe, useRegistry } from "@earendil-works/pi-roam/v1/web";
 import { usePluginInfo } from "@earendil-works/pi-roam/v1/web/kit";
 import { preferenceSection } from "@earendil-works/pi-roam/v1/web/preferences";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { libraryId } from "./commands/consent.ts";
 import { AccessPanel, AccessSettings, CommandControls } from "./commands/web.tsx";
 import { inspect } from "./debug-web.ts";
@@ -53,7 +53,7 @@ export default defineFacet((host, self) => {
 		const person = usePerson();
 		const port = portFor(useRegistry(Inbox));
 		const connected = useRegistry(PageConnection) === "connected";
-		const source = useHeld(AudioSource, person ? {} : undefined, ["allowed", "absent"]);
+		const source = useHeld(AudioSource, person ? {} : undefined, ["allowed", "absent", "guard"]);
 		const info = usePluginInfo(audioNames);
 		const absent =
 			connected &&
@@ -67,11 +67,42 @@ export default defineFacet((host, self) => {
 			player.standalone(absent);
 			return () => player.standalone(false);
 		}, [absent]);
-		const allowed = connected && source.kind === "ready" && source.held.data.allowed;
+		const active = source.kind === "ready" ? source.held.plain : undefined;
+		const guard = source.kind === "ready" ? source.held.data.guard : undefined;
+		const allowed = source.kind === "ready" && source.held.data.allowed;
+		const { overlap } = useAction(active);
+		const epoch = useSyncExternalStore(player.subscribe, player.epoch);
+		const bind = useRef<(() => void) | undefined>(undefined);
 		useLayoutEffect(() => {
 			if (!person || !port || !allowed) return;
-			return player.bindPort(person, (permission) => port.driver(key, permission));
+			let close: (() => void) | undefined;
+			bind.current = () => {
+				if (!player.pairedWith(person))
+					close = player.bindPort(person, (permission) => port.driver(key, permission));
+			};
+			return () => {
+				bind.current = undefined;
+				close?.();
+			};
 		}, [person, port, allowed]);
+		useLayoutEffect(() => {
+			if (epoch !== player.epoch()) return;
+			player.transport(connected);
+			if (!connected || !person || !port || !allowed || !guard) return;
+			player.guard(guard);
+			bind.current?.();
+		}, [connected, person, port, allowed, guard, epoch]);
+		useLayoutEffect(() => {
+			const guard = player.checking;
+			if (!connected || !active || !guard) return;
+			let live = true;
+			void overlap((ctx) => active.verify({ guard }, ctx)).then((result) => {
+				if (live) player.checked(epoch, result.kind === "done" && result.value);
+			});
+			return () => {
+				live = false;
+			};
+		}, [connected, active, epoch, overlap]);
 		return null;
 	});
 	const registry = plugin("badlogic.voice").registry<VoiceActivity, VoiceActivity | undefined>("activity", {
@@ -161,8 +192,9 @@ export default defineFacet((host, self) => {
 		return (
 			<>
 				<Mini player={player} person={person} icon={<Note />} />
-				{connected && where.session && where.conversation !== undefined && (
+				{where.session && where.conversation !== undefined && (
 					<CommandControls
+						connected={connected}
 						player={player}
 						panel={panel}
 						key={`${person}:${player.generation}`}

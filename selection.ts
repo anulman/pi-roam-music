@@ -5,11 +5,13 @@ import { source } from "./source.ts";
 type Source = ReturnType<typeof source>;
 export class WindowedQueue {
 	#current: Source;
+	#access?: () => AbortSignal;
 	#next?: Source;
 	#previous?: Source;
-	constructor(queue: Queue) {
+	constructor(queue: Queue, permission?: () => AbortSignal) {
 		if (!queue.track) throw Error("No selection");
-		this.#current = source(queue.track);
+		this.#access = permission;
+		this.#current = source(queue.track, this.#access);
 		this.update(queue);
 	}
 	get id() {
@@ -23,8 +25,8 @@ export class WindowedQueue {
 		this.#next?.close();
 		const previous = queue.entries[queue.current - 1];
 		const next = queue.entries[queue.current + 1];
-		this.#previous = previous && source(previous);
-		this.#next = next && source(next);
+		this.#previous = previous && source(previous, this.#access);
+		this.#next = next && source(next, this.#access);
 	}
 	move(queue: Queue, id: string) {
 		const offset = this.#next?.item.id === id ? 1 : this.#previous?.item.id === id ? -1 : 0;
@@ -36,11 +38,11 @@ export class WindowedQueue {
 		if (offset > 0) {
 			this.#previous?.close();
 			this.#previous = previous;
-			this.#next = adjacent && source(adjacent);
+			this.#next = adjacent && source(adjacent, this.#access);
 		} else {
 			this.#next?.close();
 			this.#next = previous;
-			this.#previous = adjacent && source(adjacent);
+			this.#previous = adjacent && source(adjacent, this.#access);
 		}
 		return true;
 	}

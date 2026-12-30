@@ -43,6 +43,7 @@ export function AccessSettings({ panel, person }: { panel: AccessPanel; person: 
 	);
 }
 type Props = {
+	connected: boolean;
 	player: Player;
 	panel: AccessPanel;
 	session: SessionId;
@@ -52,10 +53,37 @@ type Props = {
 };
 type Binding = { tab: string; intent: "once" } | { tab: string; intent: "remember" | "restore"; receipt: Receipt };
 export function CommandControls(props: Props) {
-	return <Pair key={JSON.stringify([props.person, props.session, props.conversation, props.library])} {...props} />;
+	return <Scope key={JSON.stringify([props.person, props.session, props.conversation, props.library])} {...props} />;
 }
-function Pair(props: Props) {
-	const { session, conversation, person, library, player } = props;
+function Scope(props: Props) {
+	const { player, person, library, conversation, session } = props;
+	const epoch = useSyncExternalStore(player.subscribe, player.epoch);
+	const { local } = useSavedAccess(person);
+	const remembered = useRef<Receipt | undefined>(undefined);
+	const drop = useCallback(() => {
+		if (!remembered.current) return;
+		remembered.current = undefined;
+		player.revokeAccess();
+	}, [player]);
+	useLayoutEffect(() => {
+		const remove = local.subscribe(() => {
+			const saved = local.read();
+			if (
+				saved?.id !== remembered.current?.id ||
+				saved?.browser !== remembered.current?.browser ||
+				!matches(saved, { person, library, conversation, session })
+			)
+				drop();
+		});
+		return () => {
+			remove();
+			drop();
+		};
+	}, [local, drop, person, library, conversation, session]);
+	return props.connected ? <Pair key={epoch} {...props} epoch={epoch} remembered={remembered} /> : null;
+}
+function Pair(props: Props & { epoch: number; remembered: { current: Receipt | undefined } }) {
+	const { session, conversation, person, library, player, epoch, remembered } = props;
 	const { control, revokeAccess } = player;
 	const { saved, ready, local, forget, error } = useSavedAccess(person);
 	const [binding, setBinding] = useState<Binding>();
@@ -73,12 +101,13 @@ function Pair(props: Props) {
 	const last = useRef("");
 	const connected = useRef(false);
 	const release = useCallback(() => {
-		if (connected.current) revokeAccess();
+		if (connected.current || remembered.current) revokeAccess();
+		remembered.current = undefined;
 		connected.current = false;
 		setPaired(false);
 		setBinding(undefined);
 		setRemember(false);
-	}, [revokeAccess]);
+	}, [revokeAccess, remembered]);
 	const eligible = matches(saved, props);
 	const devices = useSyncExternalStore(player.subscribe, player.devices);
 	useLayoutEffect(() => {
@@ -96,17 +125,25 @@ function Pair(props: Props) {
 	useLayoutEffect(() => {
 		if (!ready || attempted.current) return;
 		attempted.current = true;
+		if (
+			remembered.current &&
+			(!eligible ||
+				!slot.free() ||
+				saved?.id !== remembered.current.id ||
+				saved.browser !== remembered.current.browser)
+		)
+			release();
 		if (!binding && saved && eligible && slot.free())
 			setBinding({ tab: crypto.randomUUID(), intent: "restore", receipt: saved });
-	}, [binding, ready, saved, eligible]);
+	}, [binding, ready, saved, eligible, remembered, release]);
 	useLayoutEffect(() => {
 		if (!tab) return;
 		slot.acquire(tab, release);
 		return () => {
-			if (connected.current) revokeAccess();
+			if (connected.current && !remembered.current) revokeAccess();
 			slot.release(tab);
 		};
-	}, [tab, release, revokeAccess]);
+	}, [tab, release, revokeAccess, remembered]);
 	useLayoutEffect(() => {
 		if (!binding) return;
 		const { tab } = binding;
@@ -126,7 +163,7 @@ function Pair(props: Props) {
 				? active.restore({ id, browser, library }, ctx)
 				: active.remember({ id, browser, library }, ctx);
 		}).then((result) => {
-			if (!live || !slot.owns(tab)) return;
+			if (!live || epoch !== player.epoch() || !slot.owns(tab)) return;
 			if (result.kind !== "done" || !result.value) {
 				slot.release(tab);
 				release();
@@ -145,13 +182,15 @@ function Pair(props: Props) {
 				release();
 				return;
 			}
+			remembered.current = binding.intent !== "once" ? binding.receipt : undefined;
+			player.confirmAccess(epoch);
 			setPaired(true);
 			setNote("");
 		});
 		return () => {
 			live = false;
 		};
-	}, [active, binding, hold.kind, local, overlap, paired, release, revoked, forget]);
+	}, [active, binding, hold.kind, local, overlap, paired, release, revoked, forget, epoch, player, remembered]);
 	useLayoutEffect(() => {
 		if (!binding || !paired || binding.intent === "once") return;
 		if (saved?.id !== binding.receipt.id) {
@@ -165,7 +204,7 @@ function Pair(props: Props) {
 		let live = true;
 		const start = performance.now();
 		void overlap((ctx) => active.take({ id: pending }, ctx)).then((result) => {
-			if (!live || !slot.owns(binding.tab)) return;
+			if (!live || epoch !== player.epoch() || !slot.owns(binding.tab)) return;
 			if (binding.intent !== "once" && local.read()?.id !== binding.receipt.id) return;
 			if (result.kind !== "done" || !result.value || performance.now() - start > 4000) {
 				setNote("Command expired.");
@@ -182,7 +221,7 @@ function Pair(props: Props) {
 		return () => {
 			live = false;
 		};
-	}, [active, binding, paired, pending, overlap, control, local, revoked]);
+	}, [active, binding, paired, pending, overlap, control, local, revoked, epoch, player]);
 	function revoke() {
 		if (!binding) return;
 		slot.release(binding.tab);

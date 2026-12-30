@@ -70,18 +70,23 @@ function lazyBlob(track: ServerTrack, lifetime: AbortSignal, mime: string) {
 	};
 }
 
-export function source(track: Track) {
+export function source(track: Track, permission?: () => AbortSignal) {
 	const access = new AbortController();
 	const mime = formats.get(track.type ?? "") ?? "audio/mpeg";
 	const file: Omit<MediaFile, "mime"> = track.file ? track.file : lazyBlob(track, access.signal, mime);
 	const local = selectedFiles.get(track);
+	const available = () => !access.signal.aborted && !permission?.().aborted;
+	const authorize = (signal: AbortSignal) => {
+		const stop = AbortSignal.any([signal, access.signal, permission?.() ?? access.signal]);
+		stop.throwIfAborted();
+		return stop;
+	};
 	const blob = local
 		? (signal: AbortSignal) => {
-				signal.throwIfAborted();
-				access.signal.throwIfAborted();
+				authorize(signal);
 				return local.slice(0, local.size, mime);
 			}
-		: file.blob;
+		: file.blob && ((signal: AbortSignal) => file.blob!(authorize(signal)));
 	const item: Item = {
 		id: crypto.randomUUID(),
 		title: textLabel(track.title) ?? textLabel(track.filename) ?? "Music",
@@ -90,10 +95,10 @@ export function source(track: Track) {
 		size: file.size,
 		mime,
 		...(blob ? { blob } : {}),
-		...(file.length ? { length: file.length } : {}),
+		available,
+		...(file.length ? { length: async (signal: AbortSignal) => file.length!(authorize(signal)) } : {}),
 		async read(start, count, signal, purpose) {
-			const stop = AbortSignal.any([signal, access.signal]);
-			stop.throwIfAborted();
+			const stop = authorize(signal);
 			if (
 				!Number.isSafeInteger(start) ||
 				start < 0 ||

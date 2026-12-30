@@ -30,6 +30,54 @@ export class Player {
 	#message = "";
 	#talk = false;
 	#agent = false;
+	#epoch = 0;
+	#reads = new AbortController();
+	#pending = false;
+	#offline = false;
+	#guard?: string;
+	#checking?: string;
+	epoch = () => this.#epoch;
+	get online() {
+		return !this.#offline && (!this.#driver?.continuity || this.#driver.continuity.state === "live");
+	}
+	get available() {
+		return this.online && !this.#pending && !this.#checking;
+	}
+	#permission = () => (this.available ? this.#reads.signal : AbortSignal.abort());
+	transport(connected: boolean) {
+		if (this.#offline === !connected) return;
+		this.#offline = !connected;
+		if (!connected) {
+			this.#epoch++;
+			this.#token++;
+			this.#reads.abort();
+			this.#reads = new AbortController();
+			this.#pending = this.#agent;
+			if (this.library?.remembered && this.#window) {
+				if (this.#guard) this.#checking ??= this.#guard;
+				else this.#reset();
+			}
+		}
+		this.#notify();
+	}
+	guard(value: string) {
+		this.#guard = value;
+	}
+	get checking() {
+		return this.#checking;
+	}
+	checked(epoch: number, ok: boolean) {
+		if (epoch !== this.#epoch || !this.#checking) return;
+		this.#checking = undefined;
+		if (!ok) this.#reset();
+		this.#notify();
+	}
+	confirmAccess(epoch: number) {
+		if (epoch === this.#epoch && this.#pending) {
+			this.#pending = false;
+			this.#notify();
+		}
+	}
 	#restore?: { person: string; signal: AbortSignal };
 	#binding?: { person: string; driver: Driver };
 	#opted = false;
@@ -87,6 +135,12 @@ export class Player {
 			grant.abort();
 			this.#notify();
 		};
+		const unsubscribe = driver.continuity?.subscribe(() => {
+			if (driver.continuity?.state === "held") this.transport(false);
+			if (driver.continuity?.state === "closed") end();
+			this.#notify();
+		});
+		if (unsubscribe) grant.signal.addEventListener("abort", unsubscribe, { once: true });
 		driver.signal.addEventListener("abort", end, { once: true, signal: grant.signal });
 		driver.addEventListener("change", this.#change, { signal: grant.signal });
 		driver.addEventListener(
@@ -242,7 +296,7 @@ export class Player {
 		return this.#token;
 	}
 	seek(seconds: number, token: number) {
-		if (token !== this.#token || !this.seekable || !Number.isFinite(seconds)) return false;
+		if (!this.available || token !== this.#token || !this.seekable || !Number.isFinite(seconds)) return false;
 		if (this.#local) {
 			this.#local.audio.currentTime = Math.max(0, Math.min(seconds, this.duration));
 			return true;
@@ -259,6 +313,8 @@ export class Player {
 		this.#local = undefined;
 		this.#message = "";
 		this.#agent = false;
+		this.#pending = false;
+		this.#checking = undefined;
 		this.#talk = false;
 		window?.close();
 		if (stop && window) this.#driver?.dispatch({ type: "stop" });
@@ -322,7 +378,7 @@ export class Player {
 	refreshMessage = "";
 	refresh = async () => {
 		const source = this.library;
-		if (!source?.refresh || this.refreshing) return;
+		if (!this.available || !source?.refresh || this.refreshing) return;
 		this.refreshing = true;
 		this.refreshMessage = "";
 		this.#notify();
@@ -405,7 +461,7 @@ export class Player {
 	#execute(command: Command, authorized: boolean): object {
 		const tracks = this.library?.tracks;
 		const unavailable = { error: "unavailable" };
-		if (!tracks?.length) return unavailable;
+		if (!tracks?.length || (!this.available && (authorized || command.cmd !== "pause"))) return unavailable;
 		const { cmd } = command;
 		switch (cmd) {
 			case "search":
@@ -488,13 +544,14 @@ export class Player {
 		this.#start(false);
 	};
 	select(index: number, authorized = false) {
-		if (!this.queue.entries[index]) return false;
+		if (!this.available || !this.queue.entries[index]) return false;
 		this.#reset();
 		this.queue.cue(index);
 		this.#seconds = 0;
 		return this.#start(authorized);
 	}
 	#start(authorized: boolean) {
+		if (!this.available) return false;
 		if (!this.track && !this.queue.cue(0)) return false;
 		const track = this.track;
 		if (!track) return false;
@@ -505,7 +562,7 @@ export class Player {
 		if (driver) {
 			if (this.#active?.phase === "error") this.#reset();
 			this.#agent = authorized;
-			this.#window ??= new WindowedQueue(this.queue);
+			this.#window ??= new WindowedQueue(this.queue, this.#permission);
 			const accepted = driver.dispatch({ type: "play", selection: this.#window.selection(), offset: this.#seconds });
 			if (!accepted && !this.#active) {
 				this.#reset(false);

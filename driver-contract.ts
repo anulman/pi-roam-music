@@ -1,6 +1,7 @@
 import type { ClientDevices } from "./device-contract.ts";
 export type ReadPurpose = "current" | "prefetch" | "warm";
 export interface MediaFile {
+	available?(): boolean;
 	blob?(signal: AbortSignal): Blob | Promise<Blob>;
 	size: number;
 	mime: string;
@@ -49,6 +50,7 @@ export type DriverEventName =
 	| "sourcechange"
 	| "ready";
 export interface Driver extends EventTarget {
+	readonly continuity?: { readonly state: "live" | "held" | "closed"; subscribe(fn: () => void): () => void };
 	readonly devices?: ClientDevices;
 	addEventListener(
 		type: DriverEventName,
