@@ -115,6 +115,8 @@
 	--accent: var(--semantic-color-text-positive);
 	--wash: var(--semantic-color-background-fill-ghost-neutral-hover);
 	--rule: color-mix(in srgb, currentColor 13%, transparent);
+	box-sizing: border-box;
+	width: 100%;
 	max-width: 31rem;
 	margin-inline: auto;
 	color: var(--semantic-color-text-primary);
