@@ -31,7 +31,7 @@ const Membership = music.local("jukebox-membership", {
 	members: { rights: obj({ read: bool(), admin: bool(), participant: bool(), guard: str(), authority: str() }) },
 });
 
-class Room {
+export class Room {
 	readonly queue: SessionQueue;
 	readonly listeners = new Set<() => void>();
 	timer?: ReturnType<typeof setTimeout>;
@@ -39,6 +39,8 @@ class Room {
 	readonly id: string;
 	saved?: SavedQueue;
 	checkpoint?: ReturnType<typeof setInterval>;
+	seekTimer?: ReturnType<typeof setTimeout>;
+	nextSeekSave = 0;
 	closed = false;
 	failed = false;
 	constructor(id: string, audio: Sessions, store: SessionStore, allow: boolean) {
@@ -49,7 +51,8 @@ class Room {
 	}
 	persist(force = false) {
 		if (this.closed) return;
-		const data = this.queue.snapshot(now());
+		const time = now();
+		const data = this.queue.snapshot(time);
 		if (!data) return;
 		const { playing, ...next } = data;
 		if (playing && !this.checkpoint) this.checkpoint = setInterval(() => this.persist(true), 5000);
@@ -57,12 +60,30 @@ class Room {
 			clearInterval(this.checkpoint);
 			this.checkpoint = undefined;
 		}
-		if (!force && playing && this.saved?.queue === next.queue && this.saved.index === next.index) return;
+		const seeking = this.queue.seekEpoch === this.queue.audio.epoch;
+		if (!force && this.saved?.queue === next.queue && this.saved.index === next.index) {
+			if (playing) return;
+			if (seeking && time < this.nextSeekSave) {
+				this.seekTimer ??= setTimeout(() => this.persist(true), this.nextSeekSave - time);
+				return;
+			}
+		}
+		if (seeking) this.nextSeekSave = time + 1000;
+		this.cancelSeek();
 		return this.save(next);
+	}
+	cancelSeek() {
+		clearTimeout(this.seekTimer);
+		this.seekTimer = undefined;
+		this.queue.seekEpoch = undefined;
 	}
 	save(next: SavedQueue) {
 		try {
 			this.store.save(this.id, next, this.saved);
+			if (next.queue !== this.saved?.queue || next.index !== this.saved.index) {
+				this.cancelSeek();
+				this.nextSeekSave = 0;
+			}
 			this.saved = next.queue.length ? next : undefined;
 			this.failed = false;
 			return true;
@@ -75,6 +96,7 @@ class Room {
 	close(save: boolean) {
 		if (save) this.persist(true);
 		this.closed = true;
+		this.cancelSeek();
 		clearInterval(this.checkpoint);
 		clearTimeout(this.timer);
 		this.queue.audio.dispose();

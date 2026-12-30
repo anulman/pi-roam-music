@@ -5,6 +5,7 @@ import type { Page, Sessions, SessionTransport } from "./transport.ts";
 type Rights = Pick<JukeView, "admin" | "manage" | "guard">;
 export class SessionQueue {
 	revision = randomInt(2 ** 47);
+	seekEpoch?: number;
 	allowViewers: boolean;
 	#queue: SharedTrack[] = [];
 	#index = -1;
@@ -59,7 +60,10 @@ export class SessionQueue {
 	shared(c: JukeAction, now: number) {
 		if (c.op === "next" || c.op === "previous")
 			return this.#select(this.#index + (c.op === "next" ? 1 : -1)) && this.audio.change(now);
-		return (c.op === "seek" || c.op === "stop" || c.op === "reset") && this.audio.shared(c, now);
+		if (c.op !== "seek" && c.op !== "stop" && c.op !== "reset") return false;
+		if (!this.audio.shared(c, now)) return false;
+		if (c.op === "seek") this.seekEpoch = this.audio.epoch;
+		return true;
 	}
 	act(page: Page, c: JukeCommand, now: number, rights: Rights) {
 		if (!page.lease || c.lease !== page.lease || c.seq !== page.seq + 1) return false;
