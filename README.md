@@ -52,7 +52,7 @@ When connecting to Plex with Audio available, Music prefers a playable lossless 
 
 With matching builds, **Start Voice** prepares shared audio automatically. Music never opens a microphone. Audio may play a short silent primer and, while Voice is active in the background without music, loop a silent MP3 even without a connected library. Preparation never starts a music queue. Previous Off choices for preparation and speech ducking no longer apply.
 
-Music uses the two speech flags in `badlogic.voice/activity` v1. On a shared route Audio targets 20% gain while either speaker is active and restores normal gain after both are quiet for 350 ms. Activity carries no audio or text. Voice activity never sends Talk, Play or Resume.
+Music uses the two speech flags in `badlogic.voice/activity` v1. On a shared route Audio targets 20% gain while either speaker is active and restores normal gain after both are quiet for 350 ms. Activity carries no audio or text. Voice activity never sends Talk, Play or Resume. After a sudden slowdown from 2× to 0.5×, already buffered audio can delay the first volume change by about a second.
 
 Music gives the verified Pi Roam Audio driver display labels and revocable access to the selected queue entry and its neighbors. During playback, Audio can read one page of up to 256 KiB for each adjacent FLAC entry. Only the selected track plays. Audio owns the single main-window player and its Media Session. Local files, personal server tracks and supported Dropbox FLAC streams need no plugin worker or host extension. Provider credentials remain in Music. The Pi server never receives media. These checks govern access among trusted plugins on the same page. They do not sandbox plugins.
 
