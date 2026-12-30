@@ -151,7 +151,7 @@ export function Mini({
 	const popup = usePopup();
 	if (!visible && !popup.open) return null;
 	const devices = player.devices();
-	const phase = player.phase;
+	const phase = player.listener ? (player.sharedState?.phase ?? "loading") : player.phase;
 	const indicator = phase === "buffering" || phase === "playing" ? phase : "idle";
 	const state = {
 		buffering: "Buffering",
@@ -176,13 +176,13 @@ export function Mini({
 				<Popover.Positioner side="top" align="end" sideOffset={8}>
 					<Popover.Popup className={styles.mini} data-music-popup="">
 						<Popover.Title className={styles.popupHeading}>
-							{player.track ? "Now playing" : "Music"}
+							{player.listener ? "Session jukebox" : player.track ? "Now playing" : "Music"}
 						</Popover.Title>
-						<NowPlaying player={player} />
+						{!player.listener && <NowPlaying player={player} />}
 						{player.error && <span className={styles.reason}>{player.error}</span>}
 						{player.loading && <output>{player.loading}</output>}
 						<div className={styles.actions}>
-							<Controls player={player} />
+							{!player.listener && <Controls player={player} />}
 							<button
 								type="button"
 								onClick={() => {
@@ -193,7 +193,7 @@ export function Mini({
 								{player.library ? "Music settings" : "Connect library"}
 							</button>
 						</div>
-						{count > 0 && (
+						{!player.listener && count > 0 && (
 							<details>
 								<summary>Queue ({count})</summary>
 								<div className={styles.cues}>

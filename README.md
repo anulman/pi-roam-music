@@ -81,6 +81,16 @@ When you open Music or a composer on the same Pi login and browser after a reloa
 
 One remembered browser per person. Use a trusted, private browser profile. Pi's person-only `MyPreferences` holds an AES-GCM encrypted record, not raw credentials. Only this browser profile holds the non-exportable Web Crypto key in IndexedDB. No access tokens, one-time codes or PKCE verifiers are saved. This protects against an isolated preference or device-key copy, not malicious same-origin code or someone using your signed-in browser. Clearing site data, switching browser profiles or origins, private browsing, or provider revocation can require authorization again. A Pi backup alone cannot restore the device key. Replacing the saved browser removes the previous record; a disconnected client can retain its active session until it reconnects or its Dropbox access expires.
 
+## Listen together
+
+Open the music note or **Jukebox** in a session. All conversations in that session share one queue. **Replace session queue** or **Add to session queue** publishes the listed titles to everyone who can read it, not files, library access or private track IDs. Replacing a queue stops its listeners. Nothing starts just because you open or import a queue.
+
+Choose the matching recording from your own library for each entry, then tap **Play here**. Imported entries are paired in the importing tab. Identical titles never count as a match. Other devices can watch the session clock without playing. **Pause here** leaves the session on this device only. A spoken Pause cannot reliably identify your device: use **Pause here**, not **Stop for everyone**. After leaving, use **Play here** to rejoin at the current position. This replaces personal playback without editing your private queue.
+
+By default even viewers who cannot send chat messages can change tracks, seek, change the session speed or stop everyone. A session administrator can turn off **Allow viewers to manage music** without preventing local listening. Speed follows the session; volume and output remain local. **Stop for everyone** preserves the position and cancels reconnects, even with no listeners. **Reset** rewinds the selected track while stopped. Neither starts playback.
+
+If all listeners disconnect, the clock freezes. After a brief interruption a previously playing tab may follow a new selection if access is still valid and that entry is already paired. Otherwise check your pairing and tap **Play here**. Reloading loses this tab's pairings. A shared queue is not a backup of your library.
+
 ## Ask the agent
 
 On a single-person Pi, connect a library and return to a trusted chat. Ask for music access with this chat open in one tab. The agent can request an inline card with `music_access`. Only you can select **Allow music access**. Choose **Not now** to decline. Reply in chat to continue. Requesting or approving access does not start playback. Approval lets the main agent control playback, search and see limited metadata, and inspect and edit your queue. Names, tags, immediate folder labels, file names, counts and queue information may reach the model and stay in chat history. File contents and provider credentials are never returned by the tools. Old control-only permissions do not carry over.

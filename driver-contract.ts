@@ -1,3 +1,4 @@
+import type { Clock, Report, TransportView } from "./commands/transport.ts";
 import type { ClientDevices } from "./device-contract.ts";
 export type ReadPurpose = "current" | "prefetch" | "warm";
 export interface MediaFile {
@@ -66,6 +67,20 @@ export type DriverEventName =
 	| "error"
 	| "sourcechange"
 	| "ready";
+export interface SourceBinding {
+	start(seconds: number): boolean;
+	leave(reason?: string): void;
+}
+export interface Listener {
+	readonly tab: string;
+	readonly active: boolean;
+	readonly resumable: boolean;
+	interrupt(): void;
+	release(): void;
+	advance(view: TransportView, now: number, source: SourceBinding): Report | undefined;
+	rejected(report: Report): boolean;
+}
+
 export interface Driver extends EventTarget {
 	readonly continuity?: { readonly state: "live" | "held" | "closed"; subscribe(fn: () => void): () => void };
 	readonly devices?: ClientDevices;
@@ -81,6 +96,8 @@ export interface Driver extends EventTarget {
 	): void;
 	readonly signal: AbortSignal;
 	supports?(mime: string, source: "blob" | "range"): boolean;
+	listen?(view: TransportView): Listener | undefined;
+	position?(view: Clock, duration: number, now: number): number;
 	snapshot(): Snapshot;
 	continueAfterGap?(id: string): void;
 	dispatch(command: DriverCommand): boolean;

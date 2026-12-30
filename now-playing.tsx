@@ -7,7 +7,7 @@ import type { Track } from "./provider.ts";
 function title(track: Track) {
 	return track.title.trim() || track.filename?.trim() || "Untitled track";
 }
-function clock(seconds: number) {
+export function clock(seconds: number) {
 	const whole = Math.floor(seconds);
 	const mins = Math.floor(whole / 60);
 	return `${mins >= 60 ? `${Math.floor(mins / 60)}:` : ""}${String(mins % 60).padStart(mins >= 60 ? 2 : 1, "0")}:${String(whole % 60).padStart(2, "0")}`;

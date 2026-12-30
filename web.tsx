@@ -1,13 +1,31 @@
-import { contribute, defineFacet, plugin, Translations } from "@earendil-works/pi-roam/v1";
-import { PageConnection, pageHold, useAction, useHeld, useMe, useRegistry } from "@earendil-works/pi-roam/v1/web";
+import { contribute, defineFacet, plugin, sessionOf, Translations } from "@earendil-works/pi-roam/v1";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import {
+	PageConnection,
+	pageHold,
+	useAction,
+	useHeld,
+	useMe,
+	usePageView,
+	useRegistry,
+	plugin as webPlugin,
+} from "@earendil-works/pi-roam/v1/web";
+import { TitleBarItem } from "@earendil-works/pi-roam/v1/web/chrome";
 import { preferenceSection } from "@earendil-works/pi-roam/v1/web/preferences";
-import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
+import {
+	type ComposerButtonProps,
+	composerPart,
+	SessionParts,
+	sidePart,
+} from "@earendil-works/pi-roam/v1/web/transcript";
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { libraryId } from "./commands/consent.ts";
+import { installJukeboxCard } from "./commands/jukebox-action.tsx";
 import { useHasSavedAccess } from "./commands/saved.tsx";
 import { AccessPanel, AccessStatus, CommandControls, installAccessCard, remount } from "./commands/web.tsx";
 import { inspect } from "./debug-web.ts";
 import type { VoiceActivity } from "./duck.ts";
+import { JukeboxPanel, Playback } from "./jukebox.tsx";
 import { Mini, Music } from "./music.tsx";
 import { origins } from "./origins.ts";
 import { output, provider } from "./output-pins.ts";
@@ -44,6 +62,41 @@ export default defineFacet((host, self) => {
 	const panel = new AccessPanel();
 	installAccessCard(self, panel);
 	const memory = new Memory(player);
+	installJukeboxCard(self);
+	pageHold(self, function Listener() {
+		return <Playback player={player} />;
+	});
+	pageHold(self, function SessionPage() {
+		const page = usePageView();
+		const person = usePerson();
+		if (!person || page.kind !== "target" || page.face.kind !== "view" || page.target.kind !== "workspace")
+			return null;
+		const here = page.path.at(-1);
+		if (!here?.present || here.kind !== SessionWorkspace.name) return null;
+		const session = sessionOf(here.workspace);
+		return (
+			<TitleBarItem>
+				<Mini player={player} icon={<Note />} visible>
+					<JukeboxPanel key={`${person}:${session}`} player={player} session={session} person={person} />
+				</Mini>
+			</TitleBarItem>
+		);
+	});
+	self.contribute(SessionParts, [
+		sidePart({
+			token: webPlugin("anulman.music").sidePart<undefined>("jukebox"),
+			title: messages.message("jukebox"),
+			icon: Note,
+			component: function Side({ session }) {
+				const person = usePerson();
+				return person ? (
+					<div style={{ padding: 12, overflow: "auto", height: "100%", boxSizing: "border-box" }}>
+						<JukeboxPanel key={`${person}:${session}`} player={player} session={session} person={person} />
+					</div>
+				) : null;
+			},
+		}),
+	]);
 	const key = Object.freeze({ audio: output.commit, provider });
 	const portFor = serveInbox(host);
 	let binding: { person: string; port: object; guard: string; close?: () => void } | undefined;
@@ -173,7 +226,10 @@ export default defineFacet((host, self) => {
 		if (library && !player.belongsTo(person)) return null;
 		return (
 			<>
-				<Mini player={player} icon={<Note />} visible={!!library?.tracks.length || saved}>
+				<Mini player={player} icon={<Note />} visible={!!library?.tracks.length || saved || !!where.session}>
+					{where.session && (
+						<JukeboxPanel key={where.session} player={player} person={person} session={where.session} />
+					)}
 					<AccessStatus panel={panel} person={person} session={where.session} conversation={where.conversation} />
 				</Mini>
 				{!!library?.tracks.length && where.session && where.conversation !== undefined && (

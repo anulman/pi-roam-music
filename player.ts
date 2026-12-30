@@ -1,14 +1,18 @@
+import type { SessionId } from "@earendil-works/pi-roam/v1";
 import type { Command, Reply } from "./commands/contract.ts";
+import type { JukeView } from "./commands/jukebox.ts";
 import { diag } from "./diagnostics.ts";
 import { discover, filterTracks } from "./discovery.ts";
 import type { Driver } from "./driver-contract.ts";
 import { SpeechPolicy } from "./duck.ts";
+import { type Listening, Pairings, selection } from "./jukebox-client.ts";
 import { limit, selectedFiles, trackMime } from "./local.ts";
 import type { Library, Track } from "./provider.ts";
 import { Expired } from "./providers/cloud/dropbox.ts";
 import { Queue } from "./queue.ts";
 import { QueueJournal, type QueueStore, restoreQueue } from "./queue-memory.ts";
 import { WindowedQueue } from "./selection.ts";
+import { source } from "./source.ts";
 
 type Phase = "idle" | "buffering" | "loading" | "playing" | "paused" | "talking" | "error";
 type Result = Reply | { accepted: true };
@@ -48,10 +52,16 @@ export class Player {
 		return this.online && !this.#pending && !this.#checking;
 	}
 	#permission = {
-		signal: () => (this.available ? this.#reads.signal : AbortSignal.abort()),
+		signal: () =>
+			this.available && (!this.listener || this.listener.output.active) ? this.#reads.signal : AbortSignal.abort(),
 		playing: (id: string) => {
-			const current = this.#active;
-			return this.available && current?.id === id && (current.phase === "playing" || current.phase === "loading");
+			const current = this.sharedState ?? this.#active;
+			return (
+				this.available &&
+				(!this.listener || this.listener.output.active) &&
+				current?.id === id &&
+				(current.phase === "playing" || current.phase === "loading")
+			);
 		},
 	};
 	#revalidate() {
@@ -68,7 +78,15 @@ export class Player {
 			this.#reads.abort();
 			this.#reads = new AbortController();
 			this.#pending = this.#agent;
-			if (this.library?.remembered && this.#window) {
+			if (this.listener) {
+				if (
+					this.listener.output.resumable &&
+					(this.sharedState?.phase === "playing" || this.sharedState?.phase === "buffering")
+				)
+					this.listener.output.interrupt();
+				else this.leave(this.listener);
+			}
+			if (this.library?.remembered && (this.#window || this.listener)) {
 				if (this.#guard) this.#checking ??= this.#guard;
 				else this.#reset();
 			}
@@ -155,6 +173,75 @@ export class Player {
 		return this.#owner && this.#binding?.person === this.#owner ? this.#binding.driver : undefined;
 	}
 	devices = () => this.#driver?.devices;
+	listener?: Listening;
+	readonly #pairings = new Map<string, Pairings>();
+	pairs(session: string) {
+		let pairs = this.#pairings.get(session);
+		if (!pairs) {
+			pairs = new Pairings();
+			this.#pairings.set(session, pairs);
+		}
+		return pairs;
+	}
+	paired = () => this.#notify();
+	#shared?: ReturnType<typeof source>;
+	jukeboxError = "";
+	get sharedState() {
+		if (!this.#shared) return undefined;
+		const snapshot = this.#driver?.snapshot();
+		return snapshot?.id === this.#shared.item.id ? snapshot : undefined;
+	}
+	positionOf(view: JukeView, now: number) {
+		return this.#binding?.driver.position?.(view, view.queue[view.index]?.duration ?? 0, now) ?? view.pos;
+	}
+	join(session: SessionId, view: JukeView) {
+		const initial = selection(view);
+		const pairs = this.pairs(session);
+		const track = pairs.resolve(view.queue[view.index], this.library);
+		if (
+			this.listener ||
+			!this.available ||
+			!this.#driver ||
+			!initial ||
+			!track ||
+			!this.playable(track) ||
+			this.refreshing
+		)
+			return false;
+		const output = this.#driver.listen?.(initial);
+		if (!output) return false;
+		this.checkpoint();
+		this.#reset();
+		this.jukeboxError = "";
+		this.listener = { session, pairs, output };
+		this.#notify();
+		return true;
+	}
+	follow(listener: Listening, view: JukeView, now: number) {
+		if (listener !== this.listener || !this.available) return;
+		const selected = selection(view);
+		const reconnecting = listener.output.resumable && !listener.output.active;
+		const track = listener.pairs.resolve(view.queue[view.index], this.library);
+		if (!selected) return this.leave(listener);
+		if (!track || !this.playable(track))
+			return this.leave(listener, "Pair this track with a playable local file to listen.");
+		return listener.output.advance(selected, now, {
+			start: (offset) => {
+				if (this.listener !== listener || !listener.output.active || !this.available) return false;
+				this.#shared?.close();
+				this.#shared = source(track, this.#permission);
+				return this.#driver?.dispatch({ type: "play", selection: { current: this.#shared.item }, offset }) ?? false;
+			},
+			leave: (message) =>
+				this.leave(listener, message ?? (reconnecting ? "Session changed. Play here to join again." : "")),
+		});
+	}
+	leave(listener: Listening, message = ""): undefined {
+		if (this.listener !== listener) return;
+		this.#reset();
+		this.jukeboxError = message;
+		this.#notify();
+	}
 	get #active() {
 		const snapshot = this.#driver?.snapshot();
 		return snapshot?.id && snapshot.id === this.#window?.id ? snapshot : undefined;
@@ -172,6 +259,7 @@ export class Player {
 			!!this.track &&
 			this.available &&
 			!this.#window &&
+			!this.listener &&
 			this.phase === "paused" &&
 			this.#journal?.resume(this.queue) === id;
 		driver.devices?.attachResume?.(
@@ -179,7 +267,9 @@ export class Player {
 				subscribe: this.subscribe,
 				playing: () => {
 					const id = this.#journal?.resume(this.queue);
-					return id && this.available && this.phase === "playing" ? { id, agent: this.#agent } : undefined;
+					return id && !this.listener && this.available && this.phase === "playing"
+						? { id, agent: this.#agent }
+						: undefined;
 				},
 				ready,
 				play: (id) => ready(id) && this.#start(false),
@@ -219,6 +309,15 @@ export class Player {
 	#change = () => {
 		const snapshot = this.#driver?.snapshot();
 		const window = this.#window;
+		if (
+			this.listener &&
+			this.#shared &&
+			(!snapshot?.id ||
+				(snapshot.id === this.#shared.item.id && (snapshot.phase === "paused" || snapshot.phase === "suspended")))
+		) {
+			this.leave(this.listener);
+			return;
+		}
 		if (window && snapshot) {
 			if (!snapshot.id) this.#reset(false);
 			else {
@@ -347,13 +446,19 @@ export class Player {
 		this.#token++;
 		const window = this.#window;
 		this.#window = undefined;
+		const shared = this.#shared;
+		this.#shared = undefined;
+		const listener = this.listener;
+		this.listener = undefined;
+		listener?.output.release();
+		shared?.close();
 		this.#message = "";
 		this.#agent = false;
 		this.#pending = false;
 		this.#checking = undefined;
 		this.#talk = false;
 		window?.close();
-		if (stop && window) this.#driver?.dispatch({ type: "stop" });
+		if (stop && (window || shared)) this.#driver?.dispatch({ type: "stop" });
 	}
 	#updated() {
 		this.#formatError = "";
@@ -413,7 +518,7 @@ export class Player {
 	refreshMessage = "";
 	refresh = async () => {
 		const source = this.library;
-		if (!this.available || !source?.refresh || this.refreshing) return;
+		if (this.listener || !this.available || !source?.refresh || this.refreshing) return;
 		this.refreshing = true;
 		this.refreshMessage = "";
 		this.#notify();
@@ -458,6 +563,8 @@ export class Player {
 		const previous = this.library;
 		this.library = undefined;
 		this.#owner = undefined;
+		this.#pairings.clear();
+		this.jukeboxError = "";
 		this.refreshing = false;
 		this.refreshMessage = "";
 		this.queue = new Queue();
@@ -495,7 +602,8 @@ export class Player {
 	#execute(command: Command, authorized: boolean): Result {
 		const tracks = this.library?.tracks;
 		const unavailable = { error: "unavailable" } as const;
-		if (!tracks?.length || (!this.available && (authorized || command.cmd !== "pause"))) return unavailable;
+		if (this.listener || !tracks?.length || (!this.available && (authorized || command.cmd !== "pause")))
+			return unavailable;
 		const { cmd } = command;
 		switch (cmd) {
 			case "search":
@@ -589,7 +697,7 @@ export class Player {
 		this.#start(false);
 	};
 	select(index: number, authorized = false) {
-		if (!this.#driver || !this.available || !this.#canStart(this.queue.entries[index])) return false;
+		if (this.listener || !this.#driver || !this.available || !this.#canStart(this.queue.entries[index])) return false;
 		this.#reset();
 		this.queue.cue(index);
 		this.#seconds = 0;
@@ -597,7 +705,8 @@ export class Player {
 	}
 	#start(authorized: boolean) {
 		const driver = this.#driver;
-		if (!driver || !this.available || !this.#canStart(this.track ?? this.queue.entries[0])) return false;
+		if (this.listener || !driver || !this.available || !this.#canStart(this.track ?? this.queue.entries[0]))
+			return false;
 		if (!this.track) this.queue.cue(0);
 		if (this.phase === "playing" || this.phase === "loading") return true;
 		this.#message = "";
@@ -615,6 +724,7 @@ export class Player {
 		return accepted;
 	}
 	pause(talk = false) {
+		if (this.listener) return this.leave(this.listener);
 		if (!this.track) return;
 		this.#talk = talk;
 		this.#driver?.dispatch({ type: "pause" });

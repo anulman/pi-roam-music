@@ -1,0 +1,407 @@
+import type { SessionId } from "@earendil-works/pi-roam/v1";
+import { PageConnection, useAction, useHeld, useRegistry } from "@earendil-works/pi-roam/v1/web";
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { Jukebox, type JukeView } from "./commands/jukebox.ts";
+import { RemoteControls } from "./commands/jukebox-action.tsx";
+import { type Action, command, type Listening, occurrence } from "./jukebox-client.ts";
+import { clock } from "./now-playing.tsx";
+import styles from "./player.module.css";
+import type { Player } from "./player.ts";
+
+function useRoom(session: SessionId, tab: string) {
+	const connected = useRegistry(PageConnection) === "connected";
+	const room = useHeld(Jukebox, connected ? { session, tab } : undefined, ["view"]);
+	const box = room.kind === "ready" ? room.held.plain : undefined;
+	const view = room.kind === "ready" ? room.held.data.view : undefined;
+	const { overlap } = useAction(box);
+	const [sync, setSync] = useState<{ tab: string; lease: string; delta?: number }>();
+	const lease = view?.lease;
+	useEffect(() => {
+		if (!box || !lease) return;
+		let retired = false;
+		const start = performance.now();
+		const timeout = setTimeout(() => {
+			retired = true;
+			setSync({ tab, lease });
+		}, 5000);
+		void overlap((ctx) => box.time({}, ctx)).then((result) => {
+			if (retired) return;
+			clearTimeout(timeout);
+			setSync({
+				tab,
+				lease,
+				delta: result.kind === "done" ? result.value - (start + performance.now()) / 2 : undefined,
+			});
+		});
+		return () => {
+			clearTimeout(timeout);
+			retired = true;
+		};
+	}, [box, lease, overlap, tab]);
+	const current = sync?.tab === tab && lease === sync.lease ? sync : undefined;
+	return {
+		box,
+		view,
+		delta: current?.delta,
+		failed: (!!current && current.delta === undefined) || room.kind === "failed" || room.kind === "unavailable",
+		overlap,
+	};
+}
+
+export function Playback({ player }: { player: Player }) {
+	useSyncExternalStore(player.subscribe, player.snapshot);
+	const listener = player.listener;
+	return listener && player.available ? (
+		<Follow key={listener.output.tab} player={player} listener={listener} />
+	) : null;
+}
+function Follow({ player, listener }: { player: Player; listener: Listening }) {
+	const tab = listener.output.tab;
+	const { box, view, failed, delta, overlap } = useRoom(listener.session, tab);
+	const version = useSyncExternalStore(player.subscribe, player.snapshot);
+	useLayoutEffect(() => {
+		if (failed) return player.leave(listener, "Jukebox unavailable.");
+		if (!view || !box || delta === undefined || version !== player.snapshot()) return;
+		const action = player.follow(listener, view, performance.now() + delta);
+		if (!action) return;
+		void overlap((ctx) => box.act(action, ctx)).then((result) => {
+			if (
+				listener.output.tab === tab &&
+				(result.kind !== "done" || (!result.value && listener.output.rejected(action)))
+			)
+				player.leave(listener, "Session changed. Play here to join again.");
+		});
+	}, [box, view, failed, delta, listener, player, overlap, tab, version]);
+	return null;
+}
+function Clock({
+	view,
+	delta,
+	player,
+	pending,
+	send,
+}: {
+	view: JukeView;
+	delta: number;
+	player: Player;
+	pending: boolean;
+	send: (action: Action) => Promise<void>;
+}) {
+	const [, tick] = useState(0);
+	useEffect(() => {
+		if (!view.playing) return;
+		const timer = setInterval(() => tick((t) => t + 1), 500);
+		return () => clearInterval(timer);
+	}, [view.playing]);
+	const pos = player.positionOf(view, performance.now() + delta);
+	const duration = view.queue[view.index].duration;
+	const [preview, setPreview] = useState<number>();
+	return (
+		<>
+			<time data-jukebox-clock="">{clock((preview ?? pos) / 1000)}</time>
+			{view.manage && duration > 0 && (
+				<input
+					type="range"
+					aria-label="Seek for everyone"
+					disabled={pending}
+					min={0}
+					max={duration - 1}
+					value={Math.min(duration - 1, preview ?? pos)}
+					onChange={(e) => {
+						const value = e.currentTarget.valueAsNumber;
+						if (preview === undefined) void send({ op: "seek", pos: value });
+						else setPreview(value);
+					}}
+					onPointerDown={(e) => {
+						setPreview(e.currentTarget.valueAsNumber);
+						e.currentTarget.setPointerCapture?.(e.pointerId);
+					}}
+					onPointerCancel={() => setPreview(undefined)}
+					onBlur={() => setPreview(undefined)}
+					onPointerUp={() => {
+						if (preview !== undefined) void send({ op: "seek", pos: preview });
+						setPreview(undefined);
+					}}
+				/>
+			)}
+		</>
+	);
+}
+export function JukeboxPanel({ player, session, person }: { player: Player; session: SessionId; person: string }) {
+	useSyncExternalStore(player.subscribe, player.snapshot);
+	const pairs = player.pairs(session);
+	const { box, view, failed, delta } = useRoom(session, pairs.tab);
+	const { run, pending } = useAction(box);
+	const [notice, setNotice] = useState("");
+	const [picker, setPicker] = useState<string>();
+	const [search, setSearch] = useState("");
+	const listener = player.listener;
+	const here = listener?.session === session;
+	const pause = listener && (
+		<button type="button" onClick={() => player.leave(listener)}>
+			{here ? "Pause here" : "Pause other session here"}
+		</button>
+	);
+	if (!view || !box || delta === undefined)
+		return (
+			<section>
+				{failed ? "Jukebox unavailable." : listener ? "Buffering…" : "Connecting jukebox…"}
+				{pause}
+			</section>
+		);
+	const { queue, index, manage } = view;
+	const row = queue[index];
+	const library = player.belongsTo(person) ? player.library : undefined;
+	const local = library?.tracks ?? [];
+	const paired = pairs.resolve(row, library);
+	const entries = player.queue.entries;
+	const picking = queue.find((item) => occurrence(item) === picker) ?? row;
+	const choices: number[] = [];
+	const query = search.trim().toLowerCase();
+	for (let i = 0; i < local.length && choices.length < 100; i++)
+		if (!query || local[i].title.toLowerCase().includes(query)) choices.push(i);
+	const currentPair = pairs.resolve(picking, library);
+	const selected = currentPair ? local.indexOf(currentPair) : -1;
+	if (selected >= 0 && !choices.includes(selected)) choices.unshift(selected);
+	const send = async (action: Action) => {
+		const result = await run((ctx) => box.act(command(view, action), ctx));
+		setNotice(result.kind === "done" && result.value ? "" : "Session changed. Check the queue.");
+	};
+	const share = (op: "replace" | "append") => {
+		if (player.queue.entries !== entries || !player.belongsTo(person)) return;
+		pairs.retain(queue);
+		void send({ op, tracks: pairs.publish(entries, view.revision) });
+	};
+	return (
+		<section data-jukebox="" className={styles.panel}>
+			<h3>Session jukebox</h3>
+			{row ? (
+				<>
+					<strong data-jukebox-title="">{row.title}</strong>
+					<div>
+						<Clock
+							key={`${view.epoch}:${view.revision}`}
+							view={view}
+							delta={delta}
+							player={player}
+							pending={pending}
+							send={send}
+						/>{" "}
+						·{" "}
+						{listener && here
+							? player.sharedState?.phase !== "playing"
+								? "Buffering"
+								: "Listening"
+							: view.playing
+								? "Playing in session"
+								: view.joined
+									? "Buffering"
+									: "No listeners"}
+					</div>
+					<label>
+						Session speed
+						<select
+							aria-label="Session speed"
+							value={view.rate}
+							disabled={!manage || pending}
+							onChange={(e) => void send({ op: "rate", rate: Number(e.currentTarget.value) })}
+						>
+							{Array.from(new Set([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, view.rate]))
+								.sort((a, b) => a - b)
+								.map((rate) => (
+									<option key={rate} value={rate}>
+										{rate}×
+									</option>
+								))}
+						</select>
+					</label>
+					<div className={styles.actions}>
+						{pause ?? (
+							<button
+								type="button"
+								className={styles.primary}
+								disabled={
+									pending || !paired || !player.playable(paired) || !player.available || !player.hasOutput
+								}
+								onClick={(e) => {
+									if (!e.nativeEvent.isTrusted || !player.belongsTo(person)) return;
+									void player.devices()?.prepare(e.nativeEvent);
+									if (!player.join(session, view)) setNotice("Output not ready.");
+								}}
+							>
+								Play here
+							</button>
+						)}
+						{manage && (
+							<>
+								<button
+									type="button"
+									disabled={pending || index === 0}
+									onClick={() => void send({ op: "previous" })}
+								>
+									Previous
+								</button>
+								<button
+									type="button"
+									disabled={pending || !queue[index + 1]}
+									onClick={() => void send({ op: "next" })}
+								>
+									Next
+								</button>
+
+								<button type="button" disabled={pending} onClick={() => void send({ op: "stop" })}>
+									Stop for everyone
+								</button>
+								{!view.joined && (
+									<button type="button" disabled={pending} onClick={() => void send({ op: "reset" })}>
+										Reset
+									</button>
+								)}
+							</>
+						)}
+					</div>
+					{!paired && (
+						<small>
+							{library
+								? "Pair this track below to listen here."
+								: "Connect your library in Music settings to listen here."}
+						</small>
+					)}
+					{queue.map((track, i) => {
+						const mapped = pairs.resolve(track, library);
+						return (
+							<div key={occurrence(track)}>
+								<div className={styles.actions}>
+									{manage ? (
+										<button
+											type="button"
+											aria-current={index === i ? true : undefined}
+											disabled={pending}
+											onClick={() => void send({ op: "select", index: i })}
+										>
+											{i + 1}. {track.title}
+										</button>
+									) : (
+										<strong>
+											{i + 1}. {track.title}
+										</strong>
+									)}
+									{manage && i > 0 && (
+										<button
+											type="button"
+											aria-label={`Move ${i + 1} up`}
+											disabled={pending}
+											onClick={() => void send({ op: "move", index: i, to: i - 1 })}
+										>
+											↑
+										</button>
+									)}
+									{manage && (
+										<button
+											type="button"
+											aria-label={`Remove ${i + 1}`}
+											disabled={pending}
+											onClick={() => void send({ op: "remove", index: i })}
+										>
+											Remove
+										</button>
+									)}
+								</div>
+								{local.length > 0 &&
+									(track === picking ? (
+										<>
+											{local.length > 100 && (
+												<input
+													type="search"
+													aria-label="Find local recording"
+													placeholder="Search local tracks"
+													value={search}
+													onChange={(e) => setSearch(e.currentTarget.value)}
+												/>
+											)}
+											<select
+												aria-label={`Local track ${i + 1}`}
+												disabled={here && i === index}
+												value={selected < 0 ? "" : selected}
+												onChange={(e) => {
+													const value = e.currentTarget.value;
+													pairs.pair(track, value === "" ? undefined : local[Number(value)]);
+													player.paired();
+												}}
+											>
+												<option value="">Choose local recording</option>
+												{choices.map((j) => (
+													<option key={local[j].id} value={j}>
+														{j + 1}. {local[j].title}
+													</option>
+												))}
+											</select>
+										</>
+									) : (
+										<button
+											type="button"
+											onClick={() => {
+												setPicker(occurrence(track));
+												setSearch("");
+											}}
+										>
+											{mapped ? `Paired: ${mapped.title}` : "Pair this recording"}
+										</button>
+									))}
+							</div>
+						);
+					})}
+					{manage && (
+						<button type="button" disabled={pending} onClick={() => void send({ op: "clear" })}>
+							Clear session queue
+						</button>
+					)}
+				</>
+			) : (
+				<small>No tracks in this session yet.</small>
+			)}
+			{manage && library && entries.length > 100 && (
+				<small>Session queues take up to 100 tracks. Shorten your private queue to import it.</small>
+			)}
+			{manage && library && entries.length > 0 && entries.length <= 100 && (
+				<>
+					<small>Share these titles with this session: {entries.map((t) => t.title).join(" · ")}</small>
+					<div className={styles.actions}>
+						<button type="button" disabled={pending} onClick={() => share("replace")}>
+							Replace session queue
+						</button>
+						<button
+							type="button"
+							disabled={pending || queue.length + entries.length > 100}
+							onClick={() => share("append")}
+						>
+							Add to session queue
+						</button>
+					</div>
+				</>
+			)}
+			{view.admin && (
+				<label>
+					<input
+						type="checkbox"
+						checked={view.allowViewers}
+						disabled={pending}
+						onChange={(e) => {
+							const allowViewers = e.currentTarget.checked;
+							void run((ctx) => box.configure({ allowViewers }, ctx)).then((result) =>
+								setNotice(
+									result.kind === "done" && result.value
+										? ""
+										: "Viewer permission not confirmed. Check the current setting.",
+								),
+							);
+						}}
+					/>
+					Allow viewers to manage music
+				</label>
+			)}
+			{listener && !here && <RemoteControls from={session} to={listener.session} />}
+			{(notice || player.jukeboxError) && <small role="alert">{notice || player.jukeboxError}</small>}
+		</section>
+	);
+}
