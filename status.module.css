@@ -1,0 +1,25 @@
+button[data-music-indicator="playing"] {
+	color: var(--semantic-color-text-positive);
+	background: color-mix(in srgb, currentColor 12%, transparent);
+}
+button[data-music-indicator="buffering"] {
+	color: var(--semantic-color-text-secondary);
+	background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.status {
+	padding: 12px 14px 0;
+	box-sizing: border-box;
+	max-inline-size: min(20rem, calc(100vw - 24px));
+	overflow-wrap: anywhere;
+}
+.status button {
+	background: transparent;
+	color: inherit;
+	cursor: pointer;
+	border: none;
+	font: inherit;
+	min-height: 44px;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+	padding: 0;
+}

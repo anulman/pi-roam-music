@@ -8,9 +8,9 @@ import {
 	useMe,
 	usePageView,
 	useRegistry,
+	useWorkspace,
 	plugin as webPlugin,
 } from "@earendil-works/pi-roam/v1/web";
-import { TitleBarItem } from "@earendil-works/pi-roam/v1/web/chrome";
 import { preferenceSection } from "@earendil-works/pi-roam/v1/web/preferences";
 import {
 	type ComposerButtonProps,
@@ -26,7 +26,7 @@ import { AccessPanel, AccessStatus, CommandControls, installAccessCard, remount 
 import { inspect } from "./debug-web.ts";
 import type { VoiceActivity } from "./duck.ts";
 import { Playback } from "./jukebox.tsx";
-import { Mini, Music, MusicPanel } from "./music.tsx";
+import { localPlayback, Mini, Music, MusicPanel } from "./music.tsx";
 import { origins } from "./origins.ts";
 import { output, provider } from "./output-pins.ts";
 import { AudioClients, AudioSource, Inbox, serveInbox } from "./output-registry.ts";
@@ -69,18 +69,32 @@ export default defineFacet((host, self) => {
 	pageHold(self, function SessionPage() {
 		const page = usePageView();
 		const person = usePerson();
-		if (!person || page.kind !== "target" || page.face.kind !== "view" || page.target.kind !== "workspace")
-			return null;
-		const here = page.path.at(-1);
-		if (!here?.present || here.kind !== SessionWorkspace.name) return null;
-		const session = sessionOf(here.workspace);
+		useSyncExternalStore(player.subscribe, player.snapshot);
+		const here =
+			page.kind === "target" && page.face.kind === "view" && page.target.kind === "workspace"
+				? page.path.at(-1)
+				: undefined;
+		const viewed = here?.present && here.kind === SessionWorkspace.name ? sessionOf(here.workspace) : undefined;
+		const listening = player.listener?.session;
+		const session = viewed ?? listening;
+		const target = useWorkspace(listening, ["info"]);
+		const name = target.kind === "ready" ? target.held.data.info.name : undefined;
+		if (!person || (player.library && !player.belongsTo(person))) return null;
+		const { indicator } = localPlayback(player);
+		const status = indicator === "idle" ? undefined : `Music is ${indicator}${name ? ` in ${name}` : ""}`;
 		return (
-			<TitleBarItem>
-				<Mini player={player} person={person} session={session} icon={<Note />} visible>
-					<AccessStatus panel={panel} person={person} session={session} />
-					<small>To revoke temporary access, open the music note in the chat where you granted it.</small>
-				</Mini>
-			</TitleBarItem>
+			<Mini
+				player={player}
+				person={person}
+				session={session}
+				icon={<Note />}
+				visible={!!viewed || !!status}
+				titleBar
+				status={status}
+			>
+				<AccessStatus panel={panel} person={person} session={session} />
+				<small>To revoke temporary access, open the music note in the chat where you granted it.</small>
+			</Mini>
 		);
 	});
 	self.contribute(SessionParts, [

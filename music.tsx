@@ -1,6 +1,6 @@
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { Popover, usePopup } from "@earendil-works/pi-roam/v1/web";
-import { MeModalRoute, meRoute } from "@earendil-works/pi-roam/v1/web/chrome";
+import { MeModalRoute, meRoute, TitleBarItem } from "@earendil-works/pi-roam/v1/web/chrome";
 import { openModalRoute } from "@earendil-works/pi-roam/v1/web/kit";
 import { type ReactNode, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { filterTracks } from "./discovery.ts";
@@ -13,6 +13,7 @@ import { audioRequired, type Player } from "./player.ts";
 import type { Provider, SourceProps } from "./provider.ts";
 import { RememberContext } from "./providers/cloud/remember.tsx";
 import { batchLimit } from "./queue.ts";
+import titleStyles from "./status.module.css";
 import { readTags } from "./tags.ts";
 
 function Files({ connect }: SourceProps) {
@@ -219,12 +220,7 @@ export function MusicPanel({ player, person, session, children, close }: PanelPr
 		</section>
 	);
 }
-export function Mini({ icon, visible, ...props }: PanelProps & { icon: ReactNode; visible: boolean }) {
-	const { player } = props;
-	useSyncExternalStore(player.subscribe, player.snapshot);
-	const popup = usePopup();
-	if (!visible && !popup.open) return null;
-	const devices = player.devices();
+export function localPlayback(player: Player) {
 	const phase = player.listener ? (player.sharedState?.phase ?? "loading") : player.phase;
 	const indicator = phase === "buffering" || phase === "playing" ? phase : "idle";
 	const state = {
@@ -232,28 +228,75 @@ export function Mini({ icon, visible, ...props }: PanelProps & { icon: ReactNode
 		playing: "Playing",
 		idle: phase === "loading" ? "Loading" : player.track ? "Paused" : "Idle",
 	}[indicator];
-	return (
-		<Popover.Root popup={popup}>
+	return { indicator, state };
+}
+
+export function Mini({
+	icon,
+	visible,
+	titleBar,
+	status,
+	...props
+}: PanelProps & { icon: ReactNode; visible: boolean; titleBar?: boolean; status?: string }) {
+	const { player } = props;
+	useSyncExternalStore(player.subscribe, player.snapshot);
+	const popup = usePopup();
+	const [expanded, expand] = useState(false);
+	const onOpenChange: typeof popup.onOpenChange = (next, details) => {
+		if (next && !popup.open) expand(!status);
+		popup.onOpenChange(next, details);
+	};
+	if (!visible && !popup.open) return null;
+	const { indicator, state } = localPlayback(player);
+	const preview = titleBar && (popup.open ? !expanded : !!status);
+	const note = (
+		<Popover.Root popup={{ ...popup, onOpenChange }}>
 			<Popover.Trigger
-				aria-label={`Music · ${state}`}
+				aria-label={status ?? `Music · ${state}`}
 				className={styles.note}
-				onClick={(e) => {
-					if (e.nativeEvent.isTrusted && !popup.open) void devices?.prepare(e.nativeEvent);
+				openOnHover={preview}
+				delay={150}
+				onFocus={(event) => {
+					if (preview && event.currentTarget.matches(":focus-visible")) onOpenChange(true);
 				}}
-				data-music-toggle={indicator}
+				onClick={(event) => {
+					if (!preview && event.nativeEvent.isTrusted && !popup.open)
+						void player.devices()?.prepare(event.nativeEvent);
+				}}
+				data-music-toggle={titleBar ? undefined : indicator}
+				data-passive-status={preview ? "" : undefined}
+				data-music-indicator={titleBar ? indicator : undefined}
 			>
 				{icon}
 			</Popover.Trigger>
 			<Popover.Portal>
-				<Popover.Positioner side="top" align="end" sideOffset={8}>
-					<Popover.Popup className={styles.mini} data-music-popup="">
-						<Popover.Title className={styles.hidden}>Music</Popover.Title>
-						<MusicPanel {...props} close={() => popup.onOpenChange(false)} />
+				<Popover.Positioner side={titleBar ? "bottom" : "top"} align="end" sideOffset={8}>
+					<Popover.Popup
+						className={preview ? titleStyles.status : styles.mini}
+						initialFocus={preview ? false : undefined}
+						data-music-popup={preview ? undefined : ""}
+						data-passive-status={preview ? "" : undefined}
+						data-music-indicator-popup={preview ? "" : undefined}
+					>
+						{preview ? (
+							<>
+								<Popover.Title>{status ?? `Music · ${state}`}</Popover.Title>
+								<button type="button" onClick={() => expand(true)}>
+									Open player
+								</button>
+							</>
+						) : (
+							<>
+								<Popover.Title className={styles.hidden}>Music</Popover.Title>
+								<MusicPanel {...props} close={() => popup.onOpenChange(false)} />
+							</>
+						)}
 					</Popover.Popup>
 				</Popover.Positioner>
 			</Popover.Portal>
 		</Popover.Root>
 	);
+	return titleBar ? <TitleBarItem>{note}</TitleBarItem> : note;
 }
 
 export function Music({ player, person, providers }: { player: Player; person: string; providers: Provider[] }) {
