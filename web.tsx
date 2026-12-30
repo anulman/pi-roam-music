@@ -148,6 +148,7 @@ export default defineFacet((host, self) => {
 	}
 	function StripFor({ person, where }: { person: string; where: ComposerButtonProps["where"] }) {
 		useMemory(memory, person);
+		const connected = useRegistry(PageConnection) === "connected";
 		const ducking = useDucking(player, person);
 		useSharedOutput(player, person);
 
@@ -160,7 +161,7 @@ export default defineFacet((host, self) => {
 		return (
 			<>
 				<Mini player={player} person={person} icon={<Note />} />
-				{where.session && where.conversation !== undefined && (
+				{connected && where.session && where.conversation !== undefined && (
 					<CommandControls
 						player={player}
 						panel={panel}
