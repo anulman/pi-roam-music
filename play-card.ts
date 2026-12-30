@@ -22,7 +22,7 @@ export function authorizePlayCard(player: Player, devices: ClientDevices, scope:
 			)
 				return false;
 			used = true;
-			return player.control({ cmd: "play" }) === '{"accepted":true}';
+			return "accepted" in player.control({ cmd: "play" });
 		};
 	}, permit.signal);
 	return () => permit.abort();

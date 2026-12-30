@@ -1,4 +1,4 @@
-import type { Command } from "./commands/contract.ts";
+import type { Command, Reply } from "./commands/contract.ts";
 import { diag } from "./diagnostics.ts";
 import { discover, filterTracks } from "./discovery.ts";
 import type { Driver } from "./driver-contract.ts";
@@ -11,6 +11,8 @@ import { QueueJournal, type QueueStore, restoreQueue } from "./queue-memory.ts";
 import { WindowedQueue } from "./selection.ts";
 
 type Phase = "idle" | "loading" | "playing" | "paused" | "talking" | "error";
+type Result = Reply | { accepted: true };
+
 export class Player {
 	library?: Library;
 	queue = new Queue();
@@ -447,11 +449,11 @@ export class Player {
 			...(this.waitingForOutput ? { waitingForOutput: true } : {}),
 		};
 	}
-	control = (command: Command): string => {
+	control = (command: Command): Result => {
 		diag(`music.access.take.${command.cmd}`);
 		const result = this.#execute(command, true);
 		diag("error" in result ? "music.access.reply.rejected" : "music.access.reply.accepted");
-		return JSON.stringify(result);
+		return result;
 	};
 	revokeAccess = () => {
 		diag("music.access.revoke");
@@ -462,12 +464,12 @@ export class Player {
 			this.#notify();
 		}
 	};
-	execute(command: Command): object {
+	execute(command: Command): Result {
 		return this.#execute(command, false);
 	}
-	#execute(command: Command, authorized: boolean): object {
+	#execute(command: Command, authorized: boolean): Result {
 		const tracks = this.library?.tracks;
-		const unavailable = { error: "unavailable" };
+		const unavailable = { error: "unavailable" } as const;
 		if (!tracks?.length || (!this.available && (authorized || command.cmd !== "pause"))) return unavailable;
 		const { cmd } = command;
 		switch (cmd) {

@@ -15,7 +15,7 @@ import {
 	thingsStore,
 } from "@earendil-works/pi-roam/v1/testing";
 import { remembered } from "../plugin.ts";
-import { Grant, parseReply } from "./access.ts";
+import { browserReply, Grant } from "./access.ts";
 import { MusicPermissions, MusicReceiver, MusicSender } from "./contract.ts";
 import { channels } from "./queue.ts";
 
@@ -241,15 +241,15 @@ test("invalid and sensitive player responses never become tool metadata", () => 
 		page.entries[0].title = text;
 		page.entries[1].artist = "AC/DC";
 		page.facets.artist = [{ count: 1, value: text }];
-		const result = parseReply(find, JSON.stringify(page));
+		const result = browserReply(find, page);
 		assert.equal(result.entries[0].title, "[hidden]");
 		assert.equal(result.entries[1].artist, "AC/DC");
 		assert.equal(result.facets.artist[0].value, "[hidden]");
 	}
-	assert.deepEqual(parseReply(find, JSON.stringify({ ...fixture(), extra: "test" })), { error: "invalid" });
-	assert.deepEqual(parseReply(find, JSON.stringify(fixture(21))), { error: "invalid" });
-	assert.deepEqual(parseReply({ cmd: "clear", revision: 2 }, JSON.stringify(fixture())), { error: "invalid" });
-	assert.deepEqual(parseReply(find, "malformed"), { error: "invalid" });
+	assert.deepEqual(browserReply(find, { ...fixture(), extra: "test" }), { error: "invalid" });
+	assert.deepEqual(browserReply(find, fixture(21)), { error: "invalid" });
+	assert.deepEqual(browserReply({ cmd: "clear", revision: 2 }, fixture()), { error: "invalid" });
+	assert.deepEqual(browserReply(find, "malformed"), { error: "invalid" });
 });
 
 test("catalog reply size is capped before redaction, not after", () => {
@@ -259,7 +259,7 @@ test("catalog reply size is capped before redaction, not after", () => {
 			entry[field] = "\u0001".repeat(42);
 	}
 	page.entries[0].title += "x".repeat(32768 - JSON.stringify(page).length);
-	const reply = () => parseReply(find, JSON.stringify(page));
+	const reply = () => browserReply(find, page);
 	assert.equal(reply().entries[0].title, "[hidden]");
 	page.entries[0].title += "x";
 	assert.deepEqual(reply(), { error: "invalid" });

@@ -8,14 +8,14 @@ export function personal(persons: readonly string[], person: string) {
 
 type Pending = {
 	id: string;
-	command: Static<typeof Command>;
+	command: Command;
 	taken: boolean;
 	until: number;
 	finish: (reply: Reply | boolean) => void;
 };
 type Channel = { allowed: () => boolean; notify: (id: string) => void; pending?: Pending; grant: Grant };
 
-function post(receiver: Channel, command: Static<typeof Command>, signal?: AbortSignal) {
+function post(receiver: Channel, command: Command, signal?: AbortSignal) {
 	return new Promise<Reply | boolean>((resolve) => {
 		const id = crypto.randomUUID();
 		const cancel = () => finish(false);

@@ -1,4 +1,4 @@
-import type { Command } from "./commands/contract.ts";
+import type { QueueCommand } from "./commands/contract.ts";
 import type { Track } from "./provider.ts";
 
 export const batchLimit = 100;
@@ -71,7 +71,7 @@ export class Queue {
 		return true;
 	}
 
-	edit(command: Command, library: readonly Track[]) {
+	edit(command: QueueCommand, library: readonly Track[]) {
 		const { cmd, ids, revision, position, to } = command;
 		if (revision !== undefined && revision !== this.#revision) return "stale";
 		if (cmd === "replace" || cmd === "append" || cmd === "insertNext") {

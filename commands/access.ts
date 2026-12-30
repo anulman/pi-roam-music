@@ -35,10 +35,10 @@ export function validateReply(command: Request, value: unknown): Reply {
 	return JSON.parse(JSON.stringify(response, redact)) as Reply;
 }
 
-export function parseReply(command: Request, text: string): Reply {
-	if (text.length > 32768) return { error: "invalid" };
+export function browserReply(command: Request, value: unknown): Reply {
 	try {
-		return validateReply(command, JSON.parse(text));
+		if (JSON.stringify(value).length > 32768) return { error: "invalid" };
+		return validateReply(command, value);
 	} catch {
 		return { error: "invalid" };
 	}

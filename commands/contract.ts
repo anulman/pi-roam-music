@@ -55,17 +55,8 @@ export const Queue = obj(queue);
 export const Request = union([obj({ cmd: lit("search"), search: Search }), Queue]);
 export type Request = Static<typeof Request>;
 export const Command = union([Control, Request]);
-export type Command = {
-	cmd: Static<typeof Command>["cmd"];
-	search?: Static<typeof Search>;
-	query?: string;
-	ids?: string[];
-	position?: number;
-	to?: number;
-	revision?: number;
-	offset?: number;
-	limit?: number;
-};
+export type Command = Static<typeof Command>;
+export type QueueCommand = Static<typeof Queue>;
 const label = str({ max: 100 });
 const facet = arr(obj({ value: label, count: offset }), { max: 5 });
 const failure = obj({

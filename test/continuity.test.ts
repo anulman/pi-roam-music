@@ -62,7 +62,7 @@ test("hold cancels every occurrence, including reads that complete after fresh p
 	for (const item of Object.values(items)) await assert.rejects(item.read(0, 1, signal), { name: "AbortError" });
 	assert.equal(calls.length, 3);
 	assert.equal(player.select(0), false);
-	assert.deepEqual(JSON.parse(player.control({ cmd: "play" })), { error: "unavailable" });
+	assert.deepEqual(player.control({ cmd: "play" }), { error: "unavailable" });
 	player.transport(true);
 	player.checked(player.epoch(), true);
 	out.reportLink("live");

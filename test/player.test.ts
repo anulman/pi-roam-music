@@ -94,21 +94,26 @@ test("discovery, facets, deterministic mixed order, explicit queue and no fallba
 	].map((meta, i) => ({ ...track(`Test ${i}`), ...meta, id: crypto.randomUUID() }));
 	const out = bind(p, "a");
 	p.connect("a", { name: "Synthetic", tracks: items }, p.generation);
-	const initial = JSON.parse(p.control({ cmd: "search", search: { text: "test", limit: 1 } }));
+	const initial = p.control({ cmd: "search", search: { text: "test", limit: 1 } });
+	assert.ok("facets" in initial);
 	assert.equal(initial.total, 4);
 	assert.equal(initial.entries.length, 1);
 	assert.deepEqual(initial.facets.album, [
 		{ value: "A", count: 3 },
 		{ value: "B", count: 1 },
 	]);
-	const selected = JSON.parse(p.control({ cmd: "search", search: { album: "A", sort: "album" } }));
-	const ids = selected.entries.map((row: Track) => row.id);
+	const selected = p.control({ cmd: "search", search: { album: "A", sort: "album" } });
+	assert.ok("facets" in selected);
+	const ids = selected.entries.map((row) => row.id);
 	assert.deepEqual(ids, [items[3].id, items[2].id, items[0].id]);
-	const edit = JSON.parse(p.control({ cmd: "replace", ids }));
+	const edit = p.control({ cmd: "replace", ids });
+	assert.ok("revision" in edit);
 	assert.equal(edit.total, 3);
 	assert.equal(edit.current, -1);
 	assert.equal(edit.phase, "idle");
-	assert.equal(JSON.parse(p.control({ cmd: "inspect", offset: 1, limit: 1 })).entries[0].id, items[2].id);
+	const result = p.control({ cmd: "inspect", offset: 1, limit: 1 });
+	assert.ok("entries" in result);
+	assert.equal(result.entries[0].id, items[2].id);
 	p.execute({ cmd: "start", position: 0, revision: edit.revision });
 	await tick();
 	for (const id of ids) {

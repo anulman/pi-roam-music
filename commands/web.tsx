@@ -4,7 +4,7 @@ import { useAction, useHeld } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { authorizePlayCard } from "../play-card.ts";
 import type { Player } from "../player.ts";
-import { parseReply } from "./access.ts";
+import { browserReply } from "./access.ts";
 import { issue, matches, type Receipt } from "./consent.ts";
 import { Control, MusicReceiver, type Request } from "./contract.ts";
 import { ForgetAccess, useSavedAccess } from "./saved.tsx";
@@ -219,10 +219,10 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 			}
 			const command = result.value;
 			if (!checkValue(Control, command)) {
-				setNote(control(command) === '{"accepted":true}' ? "" : "Command not available.");
+				setNote("accepted" in control(command) ? "" : "Command not available.");
 				return;
 			}
-			const value = parseReply(command as Request, control(command));
+			const value = browserReply(command as Request, control(command));
 			void overlap((ctx) => active.reply({ id: pending, value }, ctx));
 		});
 		return () => {
