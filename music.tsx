@@ -67,7 +67,7 @@ function Files({ connect }: SourceProps) {
 	);
 }
 
-function Sources({ providers, connect }: { providers: Provider[] } & SourceProps) {
+function Sources({ providers, connect, supports }: { providers: Provider[] } & SourceProps) {
 	const [id, setId] = useState("");
 	const Selected = id === "local" ? Files : providers.find((provider) => provider.id === id)?.Setup;
 	return (
@@ -84,7 +84,7 @@ function Sources({ providers, connect }: { providers: Provider[] } & SourceProps
 					))}
 				</select>
 			</label>
-			{Selected && <Selected key={id} connect={connect} />}
+			{Selected && <Selected key={id} connect={connect} supports={supports} />}
 		</>
 	);
 }
@@ -94,17 +94,20 @@ function Controls({ player }: { player: Player }) {
 	if (!tracks?.length || !player.hasOutput) return null;
 	const { entries, revision } = player.queue;
 	if (!entries.length) {
+		if (!tracks.some(player.playable)) return <small>No playable tracks for this source and browser.</small>;
 		const start = () => {
 			if (player.library?.tracks !== tracks || player.queue.entries.length) return;
-			const ids = filterTracks(tracks, {})
-				.slice(0, batchLimit)
-				.map((track) => track.id);
+			const ids: string[] = [];
+			for (const track of filterTracks(tracks, {})) {
+				if (player.playable(track)) ids.push(track.id);
+				if (ids.length === batchLimit) break;
+			}
 			const result = player.execute({ cmd: "replace", ids, revision });
 			if (!("error" in result)) player.play();
 		};
 		return (
 			<button type="button" className={styles.primary} disabled={!player.available} onClick={start}>
-				{tracks.length > batchLimit ? `Play first ${batchLimit} tracks` : "Play library from start"}
+				{tracks.length > batchLimit ? `Play up to ${batchLimit} supported tracks` : "Play library from start"}
 			</button>
 		);
 	}
@@ -198,6 +201,7 @@ export function Mini({
 											onClick={() => void player.select(i)}
 										>
 											{i + 1}. {track.title || track.filename || "Untitled track"}
+											{!player.playable(track) && " · Unsupported"}
 										</button>
 									))}
 								</div>
@@ -254,6 +258,7 @@ export function Music({ player, person, providers }: { player: Player; person: s
 					<Sources
 						key={memory?.epoch}
 						providers={providers}
+						supports={player.formatsFor(person)}
 						connect={(source) => {
 							memory?.stop();
 							if (source.remembered && memory) void memory.connect(source, generation);

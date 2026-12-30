@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import type { ReadPurpose } from "./driver-contract.ts";
+import type { Driver, ReadPurpose } from "./driver-contract.ts";
 
 export interface RangeFile {
 	size: number;
@@ -20,10 +20,12 @@ interface Labels {
 	filename?: string;
 	directory?: string;
 	type?: string;
+	codec?: string;
 	disc?: number;
 	track?: number;
 }
 export interface ServerTrack extends Labels {
+	bytes?: number;
 	file?: never;
 	load(signal: AbortSignal): Promise<Blob>;
 }
@@ -39,6 +41,7 @@ export interface Library {
 }
 
 export interface SourceProps {
+	supports?: Driver["supports"];
 	connect(library: Library): void;
 }
 

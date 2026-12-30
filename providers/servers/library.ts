@@ -1,6 +1,6 @@
-import { limit } from "../../local.ts";
+import { audioMime, limit } from "../../local.ts";
 import { fileLabels, fileType, ordinal, textLabel } from "../../metadata.ts";
-import type { ServerTrack, Track } from "../../provider.ts";
+import type { ServerTrack, SourceProps } from "../../provider.ts";
 
 export const servers = {
 	navidrome: { name: "Navidrome / OpenSubsonic", credential: "Player API key" },
@@ -12,7 +12,7 @@ export type Server = keyof typeof servers;
 type Metadata = Record<string, unknown>;
 type Params = Record<string, string>;
 type Read = (path: string, params?: Params) => Promise<Metadata>;
-type Song = Omit<Track, "load" | "detail"> & { path: string; params?: Params };
+type Song = Omit<ServerTrack, "load" | "detail"> & { path: string; params?: Params };
 const pageSize = 250;
 const maxTracks = 10_000;
 const MiB = 1024 * 1024;
@@ -77,7 +77,41 @@ async function boundedBlob(response: Response, max: number) {
 	return new Blob(chunks, { type: response.headers.get("content-type") || "" });
 }
 
-async function* songs(kind: Server, read: Read): AsyncGenerator<Song> {
+function plexSource(row: Metadata, supports: SourceProps["supports"]) {
+	let best: Pick<Song, "filename" | "path" | "type" | "codec" | "bytes"> | undefined;
+	let score = -1;
+	for (const media of list(row.Media)) {
+		if (!Array.isArray(media.Part) || media.Part.length !== 1) continue;
+		const [part] = list(media.Part);
+		const path = part.key;
+		if (
+			typeof path !== "string" ||
+			path.length > 512 ||
+			!/^\/library\/parts\/\d+\/(?:\d+\/)?file\.[a-z\d]+$/i.test(path)
+		)
+			continue;
+		const type = fileType(media.container) ?? fileType(path.split(".").pop());
+		const codec = fileType(media.audioCodec);
+		const mime = audioMime(type, codec);
+		const bytes =
+			typeof part.size === "string" && /^\d+$/.test(part.size)
+				? Number(part.size)
+				: typeof part.size === "number"
+					? part.size
+					: undefined;
+		const playable = (bytes === undefined || bytes <= limit) && mime && supports?.(mime, "blob");
+		const lossless = codec === "alac" || (codec ?? type) === "flac" || codec === "pcm";
+		const rank = playable ? (lossless ? 2 : 1) : 0;
+		if (rank > score) {
+			best = { path: path.slice(1), type, codec, bytes, filename: fileLabels(part.file).filename };
+			score = rank;
+		}
+		if (!supports || score === 2) break;
+	}
+	if (!best) throw badReply();
+	return best;
+}
+async function* songs(kind: Server, read: Read, supports: SourceProps["supports"]): AsyncGenerator<Song> {
 	if (kind === "navidrome") {
 		for (let offset = 0; ; offset += pageSize) {
 			const response = await read("rest/search3.view", {
@@ -164,21 +198,14 @@ async function* songs(kind: Server, read: Read): AsyncGenerator<Song> {
 			const rows = list(page.Metadata ?? []);
 			for (const row of rows) {
 				if (row.type !== "track") throw badReply();
-				const media = list(row.Media)[0];
-				const parts = list(media?.Part);
-				const path = label(parts[0]?.key);
-				if (parts.length !== 1 || !/^\/library\/parts\/\d+\/(?:\d+\/)?file\.[a-z\d]+$/i.test(path))
-					throw badReply();
 				yield {
 					id: identifier(row.ratingKey),
 					title: label(row.title),
-					path: path.slice(1),
+					...plexSource(row, supports),
 					artist: textLabel(row.originalTitle) ?? textLabel(row.grandparentTitle),
 					album: textLabel(row.parentTitle),
 					disc: ordinal(row.parentIndex),
 					track: ordinal(row.index),
-					filename: fileLabels(parts[0].file).filename,
-					type: fileType(media.container) ?? fileType(path.split(".").pop()),
 				};
 			}
 			offset += rows.length;
@@ -188,7 +215,13 @@ async function* songs(kind: Server, read: Read): AsyncGenerator<Song> {
 	}
 }
 
-export async function openLibrary(kind: Server, address: string, credential: string, setup: AbortSignal) {
+export async function openLibrary(
+	kind: Server,
+	address: string,
+	credential: string,
+	setup: AbortSignal,
+	supports?: SourceProps["supports"],
+) {
 	const base = serverBase(address.trim());
 	if (!/^[a-zA-Z0-9_.~+/=:-]{1,2048}$/.test(credential))
 		throw new LibraryError("Enter a personal token or player key.");
@@ -253,7 +286,7 @@ export async function openLibrary(kind: Server, address: string, credential: str
 	}
 	try {
 		const tracks = new Map<string, ServerTrack>();
-		for await (const song of songs(kind, read)) {
+		for await (const song of songs(kind, read, supports)) {
 			if (tracks.size >= maxTracks)
 				throw new LibraryError(`Libraries larger than ${maxTracks} tracks aren't supported yet.`);
 			if (tracks.has(song.id)) throw badReply();
@@ -265,6 +298,8 @@ export async function openLibrary(kind: Server, address: string, credential: str
 				album: song.album,
 				filename: song.filename,
 				type: song.type,
+				codec: song.codec,
+				bytes: song.bytes,
 				disc: song.disc,
 				track: song.track,
 				detail: song.artist,

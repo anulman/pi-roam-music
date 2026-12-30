@@ -4,7 +4,7 @@ import type { SourceProps } from "../../provider.ts";
 import { LibraryError, openLibrary, type Server, servers } from "./library.ts";
 
 export function setupFor(kind: Server) {
-	return function ServerSetup({ connect }: SourceProps) {
+	return function ServerSetup({ connect, supports }: SourceProps) {
 		const address = useRef<HTMLInputElement>(null);
 		const token = useRef<HTMLInputElement>(null);
 		const pending = useRef<AbortController | null>(null);
@@ -21,7 +21,13 @@ export function setupFor(kind: Server) {
 			try {
 				if (!URL.canParse(address.current.value) || !origins.includes(new URL(address.current.value).origin))
 					throw new LibraryError("Choose an approved server origin.");
-				const library = openLibrary(kind, address.current.value, token.current.value.trim(), request.signal);
+				const library = openLibrary(
+					kind,
+					address.current.value,
+					token.current.value.trim(),
+					request.signal,
+					supports,
+				);
 				token.current.value = "";
 				const result = await library;
 				if (request.signal.aborted) return result.dispose?.();

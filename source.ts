@@ -1,20 +1,7 @@
 import type { Item, MediaFile } from "./driver-contract.ts";
-import { limit, selectedFiles } from "./local.ts";
+import { limit, selectedFiles, trackMime } from "./local.ts";
 import { textLabel } from "./metadata.ts";
 import type { RangeFile, ServerTrack, Track } from "./provider.ts";
-
-const formats = new Map([
-	["mp3", "audio/mpeg"],
-	["m4a", "audio/mp4"],
-	["mp4", "audio/mp4"],
-	["ogg", "audio/ogg"],
-	["opus", "audio/ogg"],
-	["flac", "audio/flac"],
-	["wav", "audio/wav"],
-	["aac", "audio/aac"],
-	["aif", "audio/aiff"],
-	["aiff", "audio/aiff"],
-]);
 
 function lazyBlob(track: ServerTrack, lifetime: AbortSignal, mime: string) {
 	let pending: { blob: Promise<Blob>; cancel: AbortController; waiters: number } | undefined;
@@ -74,7 +61,7 @@ export type ReadAccess = { signal(): AbortSignal; playing(id: string): boolean }
 
 export function source(track: Track, permission?: ReadAccess) {
 	const access = new AbortController();
-	const mime = formats.get(track.type ?? "") ?? "audio/mpeg";
+	const mime = trackMime(track) ?? "audio/mpeg";
 	const file: Omit<MediaFile, "mime" | "read"> & RangeFile = track.file
 		? track.file
 		: lazyBlob(track, access.signal, mime);

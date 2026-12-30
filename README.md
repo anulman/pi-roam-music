@@ -32,7 +32,7 @@ When you’ve allowed music access for this chat, you can ask for a **Play** but
 ## Try it
 
 1. In your profile, open **Music → Music source → Files on this device** and choose files or a folder. On iPhone, use **Files → Browse** for Dropbox or another synced folder. Enable the storage app in Files first if needed. See [other sources](#connect-directly) for direct connections.
-2. Return to chat and open the music note. With an empty queue, **Play library from start** queues your tracks in album order and starts playback. For larger libraries, **Play first 100 tracks** limits this to the first batch. Neither action requires chat access. For a specific selection, [ask the agent](#ask-the-agent).
+2. Return to chat and open the music note. With an empty queue, **Play library from start** queues your tracks in album order and starts playback. For larger libraries, **Play up to 100 supported tracks** limits this to the first batch. Neither action requires chat access. For a specific selection, [ask the agent](#ask-the-agent).
 3. The music note shows the current track, timeline and queue. A green dot indicates playback. Closing the panel or Settings never revokes access or stops music. **Talk** pauses music for a conversation without activating a microphone. Choose **Resume** when ready. **Pause** never starts a timer to resume music.
 4. To switch providers, select **Disconnect** in Music settings. Reloading clears playback and one-visit permissions. Only remembered Dropbox connections and queues can restore.
 
@@ -41,6 +41,10 @@ Drag the scrubber or focus it and use the arrow keys. A paused seek changes wher
 **Lock screen privacy:** Where supported, Audio publishes track title (or filename), artist and album to the operating system. These may appear on the lock screen and connected displays. This applies even if you previously turned lock screen controls off. No artwork or metadata requests are sent. Delivered actions can pause, resume, seek and navigate the queue.
 
 Audio requires a secure page and browser support for the codec. For local files, Audio opens the selected file directly. Personal servers load one file per selection, up to 64 MiB. This experimental Dropbox player supports FLAC only and requires a compatible MediaSource or ManagedMediaSource implementation. Music requests each range by file revision and checks the returned byte range, up to 256 KiB per read. Slow connections can cause gaps.
+
+Music asks Audio about the current browser and source. **Play library from start** omits tracks Audio reports as unsupported. Explicit queues retain those entries and label them. A local file may work even if the same format cannot stream from Dropbox. Try **Files on this device** for non-FLAC Dropbox tracks. Browser support is a hint, not a guarantee that every file in a container can decode.
+
+When connecting to Plex with Audio available, Music prefers a playable lossless version of the same track using Plex’s format labels. Otherwise it uses Plex order among playable versions. No extra downloads are made to compare them. Separate files with similar names stay separate.
 
 **While Pi is in the background:** a fresh authorized Play, Resume or queue Start can use a running shared route. The player can continue to the next track at the natural end. A suspended shared clock pauses playback but retains the selection, position and controls. The clock returning alone never starts music. A delivered native Play can arrive before or after the clock runs again. Stop, loss of permission or an interruption can end the route. Browsers and operating systems decide which actions reach Audio, especially on locked devices.
 

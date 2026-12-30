@@ -71,6 +71,7 @@ export interface Driver extends EventTarget {
 		options?: boolean | AddEventListenerOptions,
 	): void;
 	readonly signal: AbortSignal;
+	supports?(mime: string, source: "blob" | "range"): boolean;
 	snapshot(): Snapshot;
 	dispatch(command: DriverCommand): boolean;
 }

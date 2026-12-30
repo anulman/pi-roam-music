@@ -1,4 +1,5 @@
 import type { Selection } from "./driver-contract.ts";
+import type { Track } from "./provider.ts";
 import type { Queue } from "./queue.ts";
 import { type ReadAccess, source } from "./source.ts";
 
@@ -8,7 +9,12 @@ export class WindowedQueue {
 	#access?: ReadAccess;
 	#next?: Source;
 	#previous?: Source;
-	constructor(queue: Queue, permission?: ReadAccess) {
+	#accept: (track: Track) => boolean;
+	#neighbor(track?: Track) {
+		return track && this.#accept(track) ? source(track, this.#access) : undefined;
+	}
+	constructor(queue: Queue, permission?: ReadAccess, accept: (track: Track) => boolean = () => true) {
+		this.#accept = accept;
 		if (!queue.track) throw Error("No selection");
 		this.#access = permission;
 		this.#current = source(queue.track, this.#access);
@@ -25,8 +31,8 @@ export class WindowedQueue {
 		this.#next?.close();
 		const previous = queue.entries[queue.current - 1];
 		const next = queue.entries[queue.current + 1];
-		this.#previous = previous && source(previous, this.#access);
-		this.#next = next && source(next, this.#access);
+		this.#previous = this.#neighbor(previous);
+		this.#next = this.#neighbor(next);
 	}
 	move(queue: Queue, id: string) {
 		const offset = this.#next?.item.id === id ? 1 : this.#previous?.item.id === id ? -1 : 0;
@@ -38,11 +44,11 @@ export class WindowedQueue {
 		if (offset > 0) {
 			this.#previous?.close();
 			this.#previous = previous;
-			this.#next = adjacent && source(adjacent, this.#access);
+			this.#next = this.#neighbor(adjacent);
 		} else {
 			this.#next?.close();
 			this.#next = previous;
-			this.#previous = adjacent && source(adjacent, this.#access);
+			this.#previous = this.#neighbor(adjacent);
 		}
 		return true;
 	}

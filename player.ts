@@ -3,6 +3,7 @@ import { diag } from "./diagnostics.ts";
 import { discover, filterTracks } from "./discovery.ts";
 import type { Driver } from "./driver-contract.ts";
 import { SpeechPolicy } from "./duck.ts";
+import { limit, selectedFiles, trackMime } from "./local.ts";
 import type { Library, Track } from "./provider.ts";
 import { Expired } from "./providers/cloud/dropbox.ts";
 import { Queue } from "./queue.ts";
@@ -118,6 +119,27 @@ export class Player {
 	pairedWith(person: string) {
 		return this.#binding?.person === person ? this.#binding.driver.signal : undefined;
 	}
+	formatsFor(person: string) {
+		return this.#binding?.person === person ? this.#binding.driver.supports : undefined;
+	}
+	#formatError = "";
+	#unsupported(track: Track) {
+		if (!track.file && track.bytes !== undefined && track.bytes > limit)
+			return "Track exceeds the 64 MiB server limit.";
+		const mime = trackMime(track, track.codec ?? track.type);
+		const route = track.file && !selectedFiles.has(track) ? "range" : "blob";
+		return mime && this.#driver?.supports?.(mime, route) === false
+			? "Track unsupported by this source or browser."
+			: "";
+	}
+	playable = (track: Track) => !this.#unsupported(track);
+	#canStart(track?: Track) {
+		if (!track) return false;
+		this.#formatError = this.#unsupported(track);
+		if (!this.#formatError) return true;
+		this.#notify();
+		return false;
+	}
 	get #driver() {
 		return this.#owner && this.#binding?.person === this.#owner ? this.#binding.driver : undefined;
 	}
@@ -191,6 +213,7 @@ export class Player {
 			else {
 				const moved = snapshot.id !== window.id;
 				if (moved) {
+					this.#formatError = "";
 					if (!window.move(this.queue, snapshot.id)) {
 						this.#reset();
 						this.#notify();
@@ -284,7 +307,7 @@ export class Player {
 					return "Could not play this track.";
 			}
 		}
-		return "";
+		return this.#formatError;
 	}
 	get position() {
 		return this.#active?.position ?? this.#seconds;
@@ -306,6 +329,7 @@ export class Player {
 	checkpoint = () => this.#journal?.checkpoint(this.queue, this.#seconds);
 	lifecycle = () => this.checkpoint();
 	#reset(stop = true) {
+		this.#formatError = "";
 		this.#token++;
 		const window = this.#window;
 		this.#window = undefined;
@@ -318,6 +342,7 @@ export class Player {
 		if (stop && window) this.#driver?.dispatch({ type: "stop" });
 	}
 	#updated() {
+		this.#formatError = "";
 		if (!this.track) {
 			this.#seconds = 0;
 			this.#reset();
@@ -385,6 +410,7 @@ export class Player {
 			const empty = !source.tracks.length;
 			source.tracks = tracks;
 
+			this.#formatError = "";
 			this.queue.reconcile(tracks);
 			if (previous && !this.track) {
 				this.#seconds = 0;
@@ -518,7 +544,7 @@ export class Player {
 			case "previous": {
 				if (!this.track) return unavailable;
 				const index = this.queue.current + (cmd === "next" ? 1 : -1);
-				if (!this.queue.entries[index]) return unavailable;
+				if (!this.#canStart(this.queue.entries[index])) return unavailable;
 				if (this.#window) {
 					if (!this.#driver?.dispatch({ type: cmd })) return unavailable;
 					this.#agent ||= authorized;
@@ -539,14 +565,17 @@ export class Player {
 	}
 	playOnly(track: Track, authorized = false) {
 		return (
-			!!this.#driver && !("error" in this.execute({ cmd: "replace", ids: [track.id] })) && this.select(0, authorized)
+			!!this.#driver &&
+			this.#canStart(track) &&
+			!("error" in this.execute({ cmd: "replace", ids: [track.id] })) &&
+			this.select(0, authorized)
 		);
 	}
 	play = () => {
 		this.#start(false);
 	};
 	select(index: number, authorized = false) {
-		if (!this.#driver || !this.available || !this.queue.entries[index]) return false;
+		if (!this.#driver || !this.available || !this.#canStart(this.queue.entries[index])) return false;
 		this.#reset();
 		this.queue.cue(index);
 		this.#seconds = 0;
@@ -554,13 +583,14 @@ export class Player {
 	}
 	#start(authorized: boolean) {
 		const driver = this.#driver;
-		if (!driver || !this.available || (!this.track && !this.queue.cue(0))) return false;
+		if (!driver || !this.available || !this.#canStart(this.track ?? this.queue.entries[0])) return false;
+		if (!this.track) this.queue.cue(0);
 		if (this.phase === "playing" || this.phase === "loading") return true;
 		this.#message = "";
 		this.#talk = false;
 		if (this.#active?.phase === "error") this.#reset();
 		this.#agent = authorized;
-		this.#window ??= new WindowedQueue(this.queue, this.#permission);
+		this.#window ??= new WindowedQueue(this.queue, this.#permission, this.playable);
 		const accepted = driver.dispatch({ type: "play", selection: this.#window.selection(), offset: this.#seconds });
 		if (!accepted && !this.#active) {
 			this.#reset(false);

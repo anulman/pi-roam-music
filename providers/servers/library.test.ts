@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { Player } from "../../player.ts";
+import { bind } from "../../test/fixture.ts";
 import { openLibrary } from "./library.ts";
 
 const server = "https://library.example.org/music/";
@@ -219,4 +221,61 @@ test("provider labels and numbering survive, never raw server paths, credentials
 		assert.match(id, /^[0-9a-f-]{36}$/);
 		assert.doesNotMatch(JSON.stringify(library), /Hidden|secret-id|private-id|synthetic-user/);
 	}
+});
+
+test("Plex prefers playable lossless versions within one track and preserves ties, IDs and order", async (t) => {
+	const part = (n: number, container: string, audioCodec: string, size: number | string = 512) => ({
+		container,
+		audioCodec,
+		Part: [{ key: `/library/parts/${n}/file.${container}`, size }],
+	});
+	const aac = part(1, "m4a", "aac");
+	const alac = part(2, "m4a", "alac");
+	const flac = part(3, "flac", "flac");
+	const oversized = part(4, "flac", "flac", 65 * 1024 * 1024);
+	const mp3 = part(5, "mp3", "mp3");
+	const Metadata = [
+		[aac, alac, flac],
+		[alac, oversized, aac, mp3],
+		[aac, flac, part(6, "flac", "flac")],
+		[alac, mp3, aac],
+		[part(7, "flac", "flac", "83886080"), mp3],
+	].map((Media, n) => ({ type: "track", ratingKey: n, title: "Same title", Media }));
+	const requests = fixture(t, section, plex({ Metadata }), sample(), sample(), sample(), sample(), sample());
+	const library = await openLibrary(
+		"plex",
+		server,
+		credential,
+		signal(),
+		(mime, route) => route === "blob" && mime !== 'audio/mp4; codecs="alac"',
+	);
+	assert.equal(requests.length, 2);
+	assert.equal(new Set(library.tracks.map((t) => t.id)).size, 5);
+	for (const track of library.tracks) await track.load(signal());
+	assert.deepEqual(
+		requests.slice(2).map((req) => req.url),
+		["3/file.flac", "1/file.m4a", "3/file.flac", "5/file.mp3", "5/file.mp3"].map(
+			(path) => `${server}library/parts/${path}`,
+		),
+	);
+});
+
+test("oversized Plex version stays listed but cannot start or fetch even by explicit request", async (t) => {
+	const path = "/library/parts/8/file.flac";
+	const metadata = { ...item(path), Media: [{ Part: [{ key: path, size: "83886080" }] }] };
+	const requests = fixture(t, section, plex({ Metadata: [metadata] }));
+	const library = await openLibrary("plex", server, credential, signal(), () => true);
+	const player = new Player();
+	const out = bind(player);
+	player.connect("owner", library, 0);
+	const track = library.tracks[0];
+	assert.equal(player.playable(track), false);
+	player.execute({ cmd: "replace", ids: [track.id] });
+	player.play();
+	assert.equal(player.queue.current, -1);
+	assert.equal(player.queue.entries.length, 1);
+	assert.match(player.error ?? "", /64 MiB/);
+	assert.equal(out.items, undefined);
+	assert.equal(requests.length, 2);
+	player.disconnect();
 });

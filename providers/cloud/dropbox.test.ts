@@ -44,6 +44,7 @@ test("read-only S256 approval, app-folder root, pagination and lazy playback; no
 		{
 			entries: [
 				{ ...file, name: "ignored.txt" },
+				{ ...file, name: "No new titles.m4b", rev: "b000000012" },
 				{ ...file, name: "Applause.mp3", rev: "123456789" },
 			],
 			has_more: false,
