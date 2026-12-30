@@ -262,4 +262,8 @@ test("only a fresh Resume reopens a failed stream at its last position", () => {
 	assert.equal(plays().at(-1)?.offset, 11);
 	assert.deepEqual(p.control({ cmd: "resume" }), { error: "unavailable" });
 	assert.equal(plays().length, 2);
+	output.state.reason = "hidden-denied";
+	output.report("error", 11);
+	assert.deepEqual(p.control({ cmd: "resume" }), { accepted: true });
+	assert.equal(plays().at(-1)?.offset, 11);
 });

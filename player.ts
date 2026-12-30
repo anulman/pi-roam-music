@@ -464,10 +464,14 @@ export class Player {
 				this.pause(cmd === "talk");
 				break;
 			}
-			case "resume":
-				if (!this.track || (this.phase !== "talking" && this.phase !== "paused") || !this.#start(authorized))
-					return unavailable;
+			case "resume": {
+				const phase = this.phase;
+				const reason = phase === "error" ? this.#active?.reason : undefined;
+				const failed = reason === "stream" || reason === "hidden-denied";
+				if (!this.track || (phase !== "talking" && phase !== "paused" && !failed)) return unavailable;
+				if (!this.#start(authorized)) return unavailable;
 				break;
+			}
 			case "play": {
 				const { query } = command;
 				if (query !== undefined) {
