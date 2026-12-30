@@ -16,6 +16,7 @@
 		"*.css",
 		"providers/",
 		"CHANGELOG.md",
+		"LOCAL-DRIVER.md",
 		"commands/",
 		"!**/*.test.ts",
 		"!commands/test.mjs"
