@@ -1,10 +1,10 @@
 export const output = Object.freeze({
 	id: "git-pi-roam-audio-wjc2uisaqpisp",
 	url: "https://github.com/anulman/pi-roam-audio",
-	commit: "dad9068c22cad37570ba0a1634f49076991054bc",
+	commit: "cbd80d5ca4dedae21fba30c13db739982d335084",
 });
 export const provider = Object.freeze({
 	id: "git-pi-roam-voice-qh6hfixjg3hei",
 	url: "https://github.com/anulman/pi-roam-voice",
-	commit: "5fbd39df0a6845c24fdb707f2a526dca62e43dff",
+	commit: "31ecfebfa046fc9d826714791f8c145f317bbe2f",
 });
