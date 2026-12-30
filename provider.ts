@@ -3,7 +3,13 @@ import type { ReadPurpose } from "./driver-contract.ts";
 
 export interface RangeFile {
 	size: number;
-	read(offset: number, count: number, signal: AbortSignal, purpose?: ReadPurpose): Promise<Uint8Array<ArrayBuffer>>;
+	read(
+		offset: number,
+		count: number,
+		signal: AbortSignal,
+		purpose?: ReadPurpose,
+		active?: () => boolean,
+	): Promise<Uint8Array<ArrayBuffer>>;
 }
 interface Labels {
 	id: string;

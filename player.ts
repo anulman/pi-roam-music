@@ -46,7 +46,13 @@ export class Player {
 	get available() {
 		return this.online && !this.#pending && !this.#checking;
 	}
-	#permission = () => (this.available ? this.#reads.signal : AbortSignal.abort());
+	#permission = {
+		signal: () => (this.available ? this.#reads.signal : AbortSignal.abort()),
+		playing: (id: string) => {
+			const current = this.#active;
+			return this.available && current?.id === id && (current.phase === "playing" || current.phase === "loading");
+		},
+	};
 	transport(connected: boolean) {
 		if (this.#offline === !connected) return;
 		this.#offline = !connected;

@@ -1,14 +1,14 @@
 import type { Selection } from "./driver-contract.ts";
 import type { Queue } from "./queue.ts";
-import { source } from "./source.ts";
+import { type ReadAccess, source } from "./source.ts";
 
 type Source = ReturnType<typeof source>;
 export class WindowedQueue {
 	#current: Source;
-	#access?: () => AbortSignal;
+	#access?: ReadAccess;
 	#next?: Source;
 	#previous?: Source;
-	constructor(queue: Queue, permission?: () => AbortSignal) {
+	constructor(queue: Queue, permission?: ReadAccess) {
 		if (!queue.track) throw Error("No selection");
 		this.#access = permission;
 		this.#current = source(queue.track, this.#access);

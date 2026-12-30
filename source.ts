@@ -1,7 +1,7 @@
 import type { Item, MediaFile } from "./driver-contract.ts";
 import { limit, selectedFiles } from "./local.ts";
 import { textLabel } from "./metadata.ts";
-import type { ServerTrack, Track } from "./provider.ts";
+import type { RangeFile, ServerTrack, Track } from "./provider.ts";
 
 const formats = new Map([
 	["mp3", "audio/mpeg"],
@@ -70,14 +70,18 @@ function lazyBlob(track: ServerTrack, lifetime: AbortSignal, mime: string) {
 	};
 }
 
-export function source(track: Track, permission?: () => AbortSignal) {
+export type ReadAccess = { signal(): AbortSignal; playing(id: string): boolean };
+
+export function source(track: Track, permission?: ReadAccess) {
 	const access = new AbortController();
 	const mime = formats.get(track.type ?? "") ?? "audio/mpeg";
-	const file: Omit<MediaFile, "mime"> = track.file ? track.file : lazyBlob(track, access.signal, mime);
+	const file: Omit<MediaFile, "mime" | "read"> & RangeFile = track.file
+		? track.file
+		: lazyBlob(track, access.signal, mime);
 	const local = selectedFiles.get(track);
-	const available = () => !access.signal.aborted && !permission?.().aborted;
+	const available = () => !access.signal.aborted && !permission?.signal().aborted;
 	const authorize = (signal: AbortSignal) => {
-		const stop = AbortSignal.any([signal, access.signal, permission?.() ?? access.signal]);
+		const stop = AbortSignal.any([signal, access.signal, permission?.signal() ?? access.signal]);
 		stop.throwIfAborted();
 		return stop;
 	};
@@ -109,7 +113,11 @@ export function source(track: Track, permission?: () => AbortSignal) {
 				(file.size > 0 && start + count > file.size)
 			)
 				throw Error("Invalid range");
-			const bytes = await file.read(start, count, stop, purpose);
+			const active =
+				permission && (purpose === "current" || purpose === "prefetch")
+					? () => permission.playing(item.id)
+					: undefined;
+			const bytes = await file.read(start, count, stop, purpose, active);
 			stop.throwIfAborted();
 			if (bytes.byteLength !== count) throw Error("Short read");
 			return bytes;

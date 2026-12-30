@@ -5,6 +5,7 @@ import type { Library, RangeFile, Track } from "../../provider.ts";
 import { identify } from "../../queue-memory.ts";
 
 export class DropboxError extends Error {}
+class InterruptedDownload extends DropboxError {}
 export class Expired extends DropboxError {
 	constructor() {
 		super("Dropbox authorization expired. Connect again with a new code.");
@@ -15,6 +16,7 @@ const endpoint = "https://api.dropboxapi.com/oauth2/token";
 
 const scopes = ["files.metadata.read", "files.content.read"];
 const denied = "Dropbox access failed. Check the key, code and permissions, then reconnect.";
+const unreachable = "Couldn’t reach Dropbox. Check your connection.";
 const tooLarge = "Too many entries. Choose a smaller Dropbox folder.";
 const invalid = "Unexpected response from Dropbox.";
 
@@ -36,9 +38,18 @@ async function request(url: string, options: RequestInit): Promise<Response> {
 			referrerPolicy: "no-referrer",
 			...options,
 		});
-	} catch {
+	} catch (error) {
 		options.signal?.throwIfAborted();
-		throw new DropboxError("Couldn’t reach Dropbox. Check your connection.");
+		if (options.method === "GET" && error instanceof TypeError) throw new InterruptedDownload(unreachable);
+		throw new DropboxError(unreachable);
+	}
+	if (
+		options.method === "GET" &&
+		[408, 500, 502, 503, 504].includes(response.status) &&
+		!response.headers.has("Retry-After")
+	) {
+		await response.body?.cancel().catch(() => {});
+		throw new InterruptedDownload(unreachable);
 	}
 	if (response.status === 401) throw new Expired();
 	if (
@@ -143,11 +154,68 @@ export function restoreDropbox(grant: Grant, pending: AbortSignal) {
 	return library(pending, grant);
 }
 
+function backoff(ms: number, signal: AbortSignal) {
+	return new Promise<void>((resolve, reject) => {
+		const timer = setTimeout(() => {
+			signal.removeEventListener("abort", cancel);
+			resolve();
+		}, ms);
+		function cancel() {
+			clearTimeout(timer);
+			reject(signal.reason);
+		}
+		signal.addEventListener("abort", cancel, { once: true });
+	});
+}
+
+async function readBody(
+	result: Response,
+	contentRange: string,
+	count: number,
+	signal: AbortSignal,
+	trace: ReturnType<typeof rangeTrace>,
+) {
+	const reader = result.body?.getReader();
+	if (!reader) throw new DropboxError(invalid);
+	const cancel = () => void reader.cancel().catch(() => {});
+	signal.addEventListener("abort", cancel, { once: true });
+	try {
+		const length = result.headers.get("Content-Length");
+		if (
+			result.status !== 206 ||
+			result.headers.get("Content-Range") !== contentRange ||
+			(length !== null && Number(length) !== count)
+		)
+			throw new DropboxError(invalid);
+		trace?.("body");
+		const bytes = new Uint8Array(count);
+		let used = 0;
+		for (;;) {
+			signal.throwIfAborted();
+			const { done, value } = await reader.read();
+			signal.throwIfAborted();
+			if (done) break;
+			if (!value.length || used + value.length > count) throw new DropboxError(invalid);
+			bytes.set(value, used);
+			used += value.length;
+		}
+		if (used !== count) throw new DropboxError(invalid);
+		trace?.("validated");
+		return bytes;
+	} catch (error) {
+		if (error instanceof TypeError) throw new InterruptedDownload(unreachable);
+		throw error;
+	} finally {
+		signal.removeEventListener("abort", cancel);
+		cancel();
+	}
+}
+
 type Authorized = (url: string, init: RequestInit, trace?: ReturnType<typeof rangeTrace>) => Promise<Response>;
 function rangeFile(authorized: Authorized, signal: AbortSignal, rev: string, size: number): RangeFile {
 	return {
 		size,
-		async read(start, count, stop, purpose) {
+		async read(start, count, stop, purpose, active) {
 			const end = start + count - 1;
 			if (
 				!Number.isSafeInteger(start) ||
@@ -161,53 +229,29 @@ function rangeFile(authorized: Authorized, signal: AbortSignal, rev: string, siz
 			const combined = AbortSignal.any([stop, signal]);
 			combined.throwIfAborted();
 			const trace = rangeTrace(purpose);
-			try {
-				const result = await authorized(
-					"https://content.dropboxapi.com/2/files/download",
-					{
-						method: "GET",
-						signal: combined,
-						headers: {
-							"Dropbox-API-Arg": JSON.stringify({ path: `rev:${rev}` }),
-							Range: `bytes=${start}-${end}`,
-						},
-					},
-					trace,
-				);
-				const reader = result.body?.getReader();
-				if (!reader) throw new DropboxError(invalid);
-				const cancel = () => void reader.cancel().catch(() => {});
-				combined.addEventListener("abort", cancel, { once: true });
+			for (let attempt = 0; ; attempt++) {
 				try {
-					const length = result.headers.get("Content-Length");
-					if (
-						result.status !== 206 ||
-						result.headers.get("Content-Range") !== `bytes ${start}-${end}/${size}` ||
-						(length !== null && Number(length) !== count)
-					)
-						throw new DropboxError(invalid);
-					trace?.("body");
-					const bytes = new Uint8Array(count);
-					let used = 0;
-					for (;;) {
-						combined.throwIfAborted();
-						const { done, value } = await reader.read();
-						combined.throwIfAborted();
-						if (done) break;
-						if (!value.length || used + value.length > count) throw new DropboxError(invalid);
-						bytes.set(value, used);
-						used += value.length;
-					}
-					if (used !== count) throw new DropboxError(invalid);
-					trace?.("validated");
-					return bytes;
-				} finally {
-					combined.removeEventListener("abort", cancel);
-					cancel();
+					const result = await authorized(
+						"https://content.dropboxapi.com/2/files/download",
+						{
+							method: "GET",
+							signal: combined,
+							headers: {
+								"Dropbox-API-Arg": JSON.stringify({ path: `rev:${rev}` }),
+								Range: `bytes=${start}-${end}`,
+							},
+						},
+						trace,
+					);
+					return await readBody(result, `bytes ${start}-${end}/${size}`, count, combined, trace);
+				} catch (error) {
+					trace?.(combined.aborted ? "abort" : "failed");
+					combined.throwIfAborted();
+					if (!(error instanceof InterruptedDownload) || attempt >= 2 || !active?.()) throw error;
+					await backoff(attempt === 0 ? 200 : 800, combined);
+					combined.throwIfAborted();
+					if (!active()) throw error;
 				}
-			} catch (error) {
-				trace?.(combined.aborted ? "abort" : "failed");
-				throw error;
 			}
 		},
 	};
