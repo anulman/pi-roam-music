@@ -14,11 +14,11 @@ import { music } from "./plugin.ts";
 
 const audio = plugin("anulman.audio");
 export const AudioSource = music.remote("audio-source", {
-	version: 3,
+	version: 4,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
-	state: { allowed: bool(), absent: bool(), guard: str() },
+	state: { allowed: bool(), guard: str() },
 	methods: { verify: method(obj({ guard: str({ max: 36 }) }), bool()) },
 });
 

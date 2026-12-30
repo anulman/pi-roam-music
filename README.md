@@ -4,20 +4,24 @@ Play your own audio in Pi Roam. Choose files in your personal settings, then con
 
 ## Install
 
-In Pi Roam 1.12, choose **Plugins → Add plugin** or run:
-
-```sh
-pi-roam plugin install https://github.com/anulman/pi-roam-music
-```
-
-Install [Audio](https://github.com/anulman/pi-roam-audio) to stream tracks from your local library, Dropbox or a personal server and use native playback controls. Voice is optional. With no Voice or with stock Voice, use **Play**. For shared playback and speech ducking, use the matching [Voice build](https://github.com/anulman/pi-roam-voice) instead of stock Voice. Install by exact HTTPS commit:
+Music requires [Pi Roam Audio](https://github.com/anulman/pi-roam-audio) for all playback, including local files. Stop Voice before changing plugins. In Pi Roam 1.12, choose **Plugins → Add plugin**. Install and enable Audio first, then Music. Replace `FULL_COMMIT_SHA` with the exact Music commit you reviewed.
 
 ```text
 https://github.com/anulman/pi-roam-audio@e3da9b43cbad6884dfd3f6c7ab4cabf228c8376e
+https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA
+```
+
+Roam can offer to enable a dependency. It does not install Audio for you. If playback is unavailable, check that both plugins are enabled and match these sources, then reload. A matching plugin name alone does not grant access. Music never starts a second player. You can still manage sources, edit the queue and revoke access while Music is running without an Audio connection. After reconnecting, press **Play** to restart playback.
+
+If an administrator makes Music required, Roam also requires Audio. Install Audio before enforcing that policy. A missing required plugin can prevent startup.
+
+Voice is optional. With no Voice or with stock Voice, use **Play**. For shared playback and speech ducking, install the matching [Voice build](https://github.com/anulman/pi-roam-voice) instead of stock Voice:
+
+```text
 https://github.com/anulman/pi-roam-voice@c1b7f1048d1fb2b79374954d6feaeaa09e20f55f
 ```
 
-For Music use `https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA` with the exact commit you reviewed. When Audio is absent, you can still play a selected local file manually in the foreground. Music does not switch to a second player if Audio is disabled, incompatible or disconnected. Installing a plugin grants it access to your Pi. Wait until calls are idle because plugin changes can disconnect open pages.
+Developers who need a different player can [pair a custom driver in a private build](./LOCAL-DRIVER.md). Stock Music does not accept arbitrary local plugins.
 
 ## Choose an output
 
@@ -91,7 +95,7 @@ Existing valid saved permissions work even if the previous allowance ran out. If
 
 Original MIT plugin, distributed from the Pi Speech Music 0.9.1 sources for Pi Roam 1.12.0. No runtime npm dependencies. Uses `preferenceSection`, `composerPart`, `toolCard`, `Http`, `RolePersons`, Chord remotes and the main worker's `HarnessPlugins` extension. Tested against the Pi-distributed 1.12.0 API, Node 26.15.1. No host files are patched.
 
-Installing a source in **Plugins → Add plugin** affects the whole Pi, not just one workspace. Wait until calls are idle: applying web changes remounts every open page. Reload after installation to get the new content policy. This permits `blob:` audio and connections to the Dropbox API and content hosts. It does not allow third-party scripts. Selected files and plaintext credentials stay in the browser; Dropbox receives its own authorization requests. Other trusted same-origin plugins share the page's privileges. Provider requests go to the selected provider. Don't enter credentials in chat. The player does not persist the library or audio. Shared tool results are subject to conversation retention.
+Installing a plugin grants it access to your Pi. Adding a source in **Plugins → Add plugin** affects the whole Pi, not just one workspace. Wait until calls are idle: applying web changes remounts every open page. Reload after installation to get the new content policy. Audio permits `blob:` media. Music permits connections to the Dropbox API and content hosts. It does not allow third-party scripts. Selected files and plaintext credentials stay in the browser; Dropbox receives its own authorization requests. Other trusted same-origin plugins share the page's privileges. Provider requests go to the selected provider. Don't enter credentials in chat. The player does not persist the library or audio. Shared tool results are subject to conversation retention.
 
 To remove the saved preference before rolling back, revoke remembered music access and select Forget Dropbox first. Otherwise the encrypted record can be used again by a compatible release. To roll back, disconnect in Music, revoke provider access if needed, then remove the source from Plugins and reload. No database migration is needed.
 

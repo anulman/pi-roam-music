@@ -16,11 +16,14 @@ import {
 	thingsStore,
 } from "@earendil-works/pi-roam/v1/testing";
 import { remembered } from "../plugin.ts";
+import { untrustedAudio } from "../test/untrusted-audio.mjs";
 import { browserReply, Grant } from "./access.ts";
 import { AccessOffer, AccessSender, MusicPermissions, MusicReceiver, MusicSender } from "./contract.ts";
 import { channels } from "./queue.ts";
-
 import { pairingSlot } from "./slot.ts";
+
+const music = process.env.MUSIC_PLUGIN ?? process.cwd();
+const plugins = [music, untrustedAudio];
 
 test("another composer immediately takes exclusive control; stale cleanup cannot release it", () => {
 	const slot = pairingSlot();
@@ -86,7 +89,7 @@ test(
 	"Roam server: exact conversation, session and principal; revoke when Pi is shared",
 	{ timeout: 60000 },
 	async (t) => {
-		const server = await testServer({ plugins: [process.env.MUSIC_PLUGIN ?? process.cwd()] }, ctx);
+		const server = await testServer({ plugins }, ctx);
 		t.after(() => server.close(ctx));
 		const user = await owner(server, ctx);
 		const browser = await server.client(user, ctx);
@@ -144,7 +147,7 @@ test(
 	"a chat card never grants access; only the requesting personal page may claim it, once",
 	{ timeout: 60000 },
 	async (t) => {
-		const server = await testServer({ plugins: [process.env.MUSIC_PLUGIN ?? process.cwd()] }, ctx);
+		const server = await testServer({ plugins }, ctx);
 		t.after(() => server.close(ctx));
 		const user = await owner(server, ctx);
 		const browser = await server.client(user, ctx);
@@ -179,8 +182,7 @@ test(
 );
 
 test("a real Roam worker dispatches a scripted personal command", { timeout: 60000 }, async (t) => {
-	const music = process.env.MUSIC_PLUGIN ?? process.cwd();
-	const server = await testServer({ plugins: [music, TEST_MODEL_PROVIDER] }, ctx);
+	const server = await testServer({ plugins: [...plugins, TEST_MODEL_PROVIDER] }, ctx);
 	const withoutDebug = [
 		{
 			kind: "host",
@@ -397,7 +399,7 @@ function receipt() {
 }
 
 async function contextFor(t) {
-	let server = await testServer({ plugins: [process.env.MUSIC_PLUGIN ?? process.cwd()] }, ctx);
+	let server = await testServer({ plugins }, ctx);
 	t.after(() => server.close(ctx));
 	const user = await owner(server, ctx);
 	const session = await sessionFor(server, user);

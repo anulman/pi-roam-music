@@ -3,7 +3,6 @@ import { diag } from "./diagnostics.ts";
 import { discover, filterTracks } from "./discovery.ts";
 import type { Driver } from "./driver-contract.ts";
 import { SpeechPolicy } from "./duck.ts";
-import { localControl } from "./local-play.ts";
 import type { Library, Track } from "./provider.ts";
 import { Expired } from "./providers/cloud/dropbox.ts";
 import { Queue } from "./queue.ts";
@@ -12,6 +11,8 @@ import { WindowedQueue } from "./selection.ts";
 
 type Phase = "idle" | "loading" | "playing" | "paused" | "talking" | "error";
 type Result = Reply | { accepted: true };
+
+export const audioRequired = "Install or enable the matching Pi Roam Audio plugin first. See Music’s install guide.";
 
 export class Player {
 	library?: Library;
@@ -88,8 +89,6 @@ export class Player {
 
 	#window?: WindowedQueue;
 	#token = 0;
-	#absent = false;
-	#local?: ReturnType<typeof localControl>;
 	snapshot = () => this.#revision;
 	subscribe = (fn: () => void) => {
 		this.#listeners.add(fn);
@@ -129,7 +128,6 @@ export class Player {
 			grant.abort();
 			return;
 		}
-		this.standalone(false);
 		this.#binding = { person, driver };
 		const end = () => {
 			if (this.#binding?.driver !== driver) return;
@@ -160,13 +158,6 @@ export class Player {
 		this.#configure();
 		this.#notify();
 		return end;
-	}
-	standalone(absent: boolean) {
-		this.#absent = absent;
-		if (!absent && this.#local) {
-			this.#reset();
-			this.#notify();
-		}
 	}
 	#change = () => {
 		const snapshot = this.#driver?.snapshot();
@@ -227,8 +218,7 @@ export class Player {
 	get phase(): Phase {
 		if (!this.track) return this.refreshing && !this.library?.tracks.length ? "loading" : "idle";
 		if (this.#message) return "error";
-		const a = this.#local?.audio;
-		const phase = a ? (a.error ? "error" : a.paused ? "paused" : "playing") : this.#active?.phase;
+		const phase = this.#active?.phase;
 		if (phase === "loading" || phase === "playing" || phase === "error") return phase;
 		return this.#talk ? "talking" : "paused";
 	}
@@ -249,7 +239,11 @@ export class Player {
 				return "Loading…";
 		}
 	}
+	get hasOutput() {
+		return !!this.#driver;
+	}
 	get error() {
+		if (this.library && !this.hasOutput) return audioRequired;
 		if (this.#message) return this.#message;
 		if (this.waitingForOutput) return "Playback suspended by the system.";
 		if (this.phase === "error") {
@@ -269,24 +263,20 @@ export class Player {
 		return "";
 	}
 	get position() {
-		return this.#local?.audio.currentTime ?? this.#active?.position ?? this.#seconds;
+		return this.#active?.position ?? this.#seconds;
 	}
 	get duration() {
-		const duration = this.#local?.audio.duration ?? this.#active?.duration;
+		const duration = this.#active?.duration;
 		return duration && Number.isFinite(duration) ? duration : 0;
 	}
 	get seekable() {
-		return this.#local ? this.duration > 0 : !!this.#active?.seekable;
+		return !!this.#active?.seekable;
 	}
 	get seekToken() {
 		return this.#token;
 	}
 	seek(seconds: number, token: number) {
 		if (!this.available || token !== this.#token || !this.seekable || !Number.isFinite(seconds)) return false;
-		if (this.#local) {
-			this.#local.audio.currentTime = Math.max(0, Math.min(seconds, this.duration));
-			return true;
-		}
 		return this.#driver?.dispatch({ type: "seek", position: seconds }) ?? false;
 	}
 	checkpoint = () => this.#journal?.checkpoint(this.queue, this.#seconds);
@@ -295,8 +285,6 @@ export class Player {
 		this.#token++;
 		const window = this.#window;
 		this.#window = undefined;
-		this.#local?.close();
-		this.#local = undefined;
 		this.#message = "";
 		this.#agent = false;
 		this.#pending = false;
@@ -504,8 +492,6 @@ export class Player {
 				if (this.#window) {
 					if (!this.#driver?.dispatch({ type: cmd })) return unavailable;
 					this.#agent ||= authorized;
-				} else if (this.phase === "playing") {
-					if (!this.select(index, authorized)) return unavailable;
 				} else {
 					const talk = this.#talk;
 					this.#reset();
@@ -522,67 +508,41 @@ export class Player {
 		return { accepted: true };
 	}
 	playOnly(track: Track, authorized = false) {
-		return !("error" in this.execute({ cmd: "replace", ids: [track.id] })) && this.select(0, authorized);
+		return (
+			!!this.#driver && !("error" in this.execute({ cmd: "replace", ids: [track.id] })) && this.select(0, authorized)
+		);
 	}
 	play = () => {
 		this.#start(false);
 	};
 	select(index: number, authorized = false) {
-		if (!this.available || !this.queue.entries[index]) return false;
+		if (!this.#driver || !this.available || !this.queue.entries[index]) return false;
 		this.#reset();
 		this.queue.cue(index);
 		this.#seconds = 0;
 		return this.#start(authorized);
 	}
 	#start(authorized: boolean) {
-		if (!this.available) return false;
-		if (!this.track && !this.queue.cue(0)) return false;
-		const track = this.track;
-		if (!track) return false;
+		const driver = this.#driver;
+		if (!driver || !this.available || (!this.track && !this.queue.cue(0))) return false;
 		if (this.phase === "playing" || this.phase === "loading") return true;
 		this.#message = "";
 		this.#talk = false;
-		const driver = this.#driver;
-		if (driver) {
-			if (this.#active?.phase === "error") this.#reset();
-			this.#agent = authorized;
-			this.#window ??= new WindowedQueue(this.queue, this.#permission);
-			const accepted = driver.dispatch({ type: "play", selection: this.#window.selection(), offset: this.#seconds });
-			if (!accepted && !this.#active) {
-				this.#reset(false);
-				this.#message = "Audio output is not ready.";
-			}
-			this.checkpoint();
-			this.#notify();
-			return accepted;
+		if (this.#active?.phase === "error") this.#reset();
+		this.#agent = authorized;
+		this.#window ??= new WindowedQueue(this.queue, this.#permission);
+		const accepted = driver.dispatch({ type: "play", selection: this.#window.selection(), offset: this.#seconds });
+		if (!accepted && !this.#active) {
+			this.#reset(false);
+			this.#message = "Audio output is not ready.";
 		}
-		if (
-			!authorized &&
-			this.#absent &&
-			document.visibilityState === "visible" &&
-			navigator.userActivation?.isActive === true
-		) {
-			this.#local ??= localControl(track, () => this.#notify());
-			const local = this.#local;
-			if (local) {
-				void local.audio.play().catch(() => {
-					if (this.#local === local) {
-						this.#message = "Could not play this file.";
-						this.#notify();
-					}
-				});
-				this.#notify();
-				return true;
-			}
-		}
-		this.#message = "Pi Roam Audio is unavailable.";
+		this.checkpoint();
 		this.#notify();
-		return false;
+		return accepted;
 	}
 	pause(talk = false) {
 		if (!this.track) return;
 		this.#talk = talk;
-		this.#local?.audio.pause();
 		this.#driver?.dispatch({ type: "pause" });
 		this.queue.invalidate();
 		this.checkpoint();

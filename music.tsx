@@ -7,7 +7,7 @@ import { local } from "./local.ts";
 import { NowPlaying } from "./now-playing.tsx";
 import { OutputPicker } from "./output-picker.tsx";
 import styles from "./player.module.css";
-import type { Player } from "./player.ts";
+import { audioRequired, type Player } from "./player.ts";
 import type { Provider, SourceProps } from "./provider.ts";
 import { RememberContext } from "./providers/cloud/remember.tsx";
 import { batchLimit } from "./queue.ts";
@@ -91,7 +91,7 @@ function Sources({ providers, connect }: { providers: Provider[] } & SourceProps
 
 function Controls({ player }: { player: Player }) {
 	const tracks = player.library?.tracks;
-	if (!tracks?.length) return null;
+	if (!tracks?.length || !player.hasOutput) return null;
 	const { entries, revision } = player.queue;
 	if (!entries.length) {
 		const start = () => {
@@ -193,6 +193,7 @@ export function Mini({
 										<button
 											type="button"
 											key={`${i}:${track.id}`}
+											disabled={!player.hasOutput}
 											aria-current={player.queue.current === i ? "true" : undefined}
 											onClick={() => void player.select(i)}
 										>
@@ -226,6 +227,7 @@ export function Music({ player, person, providers }: { player: Player; person: s
 	const count = library?.tracks.length;
 	return (
 		<div className={styles.panel} data-music={!library ? "setup" : count ? "player" : "empty"}>
+			{!player.pairedWith(person) && <small>{audioRequired}</small>}
 			{library ? (
 				<section>
 					<strong>

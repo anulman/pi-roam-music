@@ -12,12 +12,14 @@ import {
 	testModelProvider,
 	thingsStore,
 } from "@earendil-works/pi-roam/v1/testing";
+import { untrustedAudio } from "./untrusted-audio.mjs";
 
 test("Music sources, chat consent and player in Roam", { timeout: 180000 }, async () => {
 	const page = await openPage(
 		{
 			plugins: [
 				process.env.MUSIC_PLUGIN ?? process.cwd(),
+				untrustedAudio,
 				...(process.env.VOICE_PLUGIN ? [process.env.VOICE_PLUGIN] : []),
 				TEST_MODEL_PROVIDER,
 			],
@@ -259,24 +261,14 @@ test("Music sources, chat consent and player in Roam", { timeout: 180000 }, asyn
 		await wait(`document.querySelector('[data-music="setup"]')`);
 		assert.equal(await b.evaluate("window.restored"), 0);
 		await b.evaluate(
-			`window.musicSet=(input,value)=>{Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input),'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}))}`,
-		);
-		await b.evaluate(
 			`(()=>{const el=document.querySelector('[data-music] select');Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value').set.call(el,'local');el.dispatchEvent(new Event('change',{bubbles:true}))})()`,
 		);
 		await wait(`document.querySelector('[data-music] input[type=file]')`);
 		await b.evaluate(`(()=>{
     const data=new DataTransfer();
     window.plays=0;
-    window.Audio=class extends EventTarget {
-     duration=125;time=0;paused=true;
-     get currentTime(){return this.time}
-     set currentTime(value){this.time=value;this.dispatchEvent(new Event("timeupdate"))}
-     async play(){this.paused=false; window.plays++;this.onplaying?.();}
-     pause(){this.paused=true;this.onpause?.()}
-     removeAttribute(){}
-     load(){}
-    };
+    const play=HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play=function(){window.plays++; return play.call(this)};
     for(const name of ['Silence one.wav','Silence two.wav','Unrelated.flac','Unrelated.mp3'])data.items.add(new File([new Uint8Array(24)],name,{type:'audio/'+name.split('.').pop()}));
     const input=document.querySelector('[data-music] input[type=file]');
     input.files=data.files;input.dispatchEvent(new Event('change',{bubbles:true}));
@@ -300,39 +292,11 @@ test("Music sources, chat consent and player in Roam", { timeout: 180000 }, asyn
 		await wait(named("Revoke music access"));
 		assert.equal(await b.evaluate("window.plays"), 0);
 		await openPlayer();
-		await press("Play library from start");
-		await wait(`document.querySelector('[data-now-playing] strong')?.textContent==='Silence one'`);
-		await press("Talk");
-		await press("Resume");
-		await press("Next");
-		await wait(`document.querySelector('[data-now-playing] strong')?.textContent==='Silence two'`);
-		const range = `document.querySelector('[data-now-playing] input')`;
-		await wait(`${range}?.max==='125'`);
-		await b.evaluate(`musicSet(${range},'27')`);
-		await wait(`${range}.getAttribute('aria-valuetext')==='0:27 of 2:05'`);
-		await b.click("[data-music-toggle]");
-		await wait(`!document.querySelector('[data-music-popup]')`);
-		if (process.env.MUSIC_SHOTS) await b.screenshot(`${process.env.MUSIC_SHOTS}/composer.png`);
-		await b.click("[data-music-toggle]");
-		await wait(`document.querySelector('[data-music-popup] input')?.value==='27'`);
-		await new Promise((r) => setTimeout(r, 350));
-		if (process.env.MUSIC_SHOTS) await b.screenshot(`${process.env.MUSIC_SHOTS}/popup.png`);
-		const bounds = await b.evaluate(
-			`document.querySelector('[data-music-popup] input').getBoundingClientRect().toJSON()`,
+		await wait(
+			`document.querySelector('[data-music-popup]')?.innerText.includes('Install or enable the matching Pi Roam Audio')`,
 		);
-		const drag = (type, x, buttons) =>
-			b.call("Input.dispatchMouseEvent", {
-				type,
-				x: bounds.x + x * bounds.width,
-				y: bounds.y + 12,
-				button: "left",
-				buttons,
-				clickCount: 1,
-			});
-		await drag("mousePressed", 0.23, 1);
-		await drag("mouseMoved", 0.69, 1);
-		await drag("mouseReleased", 0.69, 0);
-		await wait(`Number(document.querySelector('[data-music-popup] input')?.value)>75`);
+		assert.equal(await b.evaluate(`!!${named("Play library from start")}`), false);
+		assert.deepEqual(await b.evaluate("[window.plays,window.sound]"), [0, 0]);
 		await b.call("Input.dispatchKeyEvent", {
 			type: "keyDown",
 			key: "Escape",
@@ -394,11 +358,16 @@ test("Music sources, chat consent and player in Roam", { timeout: 180000 }, asyn
 			["1. Silence two", "2. Silence one", "3. Unrelated"],
 		);
 		await wait(`!${named("Revoke music access")}`);
-		await press("Play");
-		await press("Pause");
+		assert.equal(await b.evaluate(`!!${named("Play")}`), false);
+		assert.equal(
+			await b.evaluate(
+				`Array.from(document.querySelectorAll('[data-music-popup] details div button')).every(b=>b.disabled)`,
+			),
+			true,
+		);
 		await b.click("[data-music-popup] summary");
 		await press("Clear queue");
-		await wait(named("Play library from start"));
+		await wait(`!document.querySelector('[data-music-popup] details')`);
 		await press("Music settings");
 		await sourceOnly();
 		await press("Disconnect", "[data-music]");

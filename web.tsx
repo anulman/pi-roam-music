@@ -1,6 +1,5 @@
-import { contribute, defineFacet, type PluginName, plugin, Translations } from "@earendil-works/pi-roam/v1";
+import { contribute, defineFacet, plugin, Translations } from "@earendil-works/pi-roam/v1";
 import { PageConnection, pageHold, useAction, useHeld, useMe, useRegistry } from "@earendil-works/pi-roam/v1/web";
-import { usePluginInfo } from "@earendil-works/pi-roam/v1/web/kit";
 import { preferenceSection } from "@earendil-works/pi-roam/v1/web/preferences";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
@@ -20,8 +19,6 @@ import { providers as cloud } from "./providers/cloud/index.ts";
 import { Memory, RememberContext, useMemory } from "./providers/cloud/remember.tsx";
 import { providers as servers } from "./providers/servers/index.ts";
 
-const audioId = "anulman.audio" as PluginName;
-const audioNames = [audioId];
 const providers = origins.length ? [...cloud, ...servers] : cloud;
 function Note() {
 	return (
@@ -54,20 +51,7 @@ export default defineFacet((host, self) => {
 		const person = usePerson();
 		const port = portFor(useRegistry(Inbox));
 		const connected = useRegistry(PageConnection) === "connected";
-		const source = useHeld(AudioSource, person ? {} : undefined, ["allowed", "absent", "guard"]);
-		const info = usePluginInfo(audioNames);
-		const absent =
-			connected &&
-			!!person &&
-			source.kind === "ready" &&
-			source.held.data.absent &&
-			!!info &&
-			!info.has(audioId) &&
-			!port;
-		useLayoutEffect(() => {
-			player.standalone(absent);
-			return () => player.standalone(false);
-		}, [absent]);
+		const source = useHeld(AudioSource, person ? {} : undefined, ["allowed", "guard"]);
 		const active = source.kind === "ready" ? source.held.plain : undefined;
 		const guard = source.kind === "ready" ? source.held.data.guard : undefined;
 		const allowed = source.kind === "ready" && source.held.data.allowed;

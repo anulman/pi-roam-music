@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { local } from "../local.ts";
+import { Player } from "../player.ts";
+import { bind } from "./fixture.ts";
+
+test("local files require a live Audio binding for the library owner", async () => {
+	const player = new Player();
+	const library = local([new File(["first"], "One.wav"), new File(["second"], "Two.wav")]);
+	player.connect("owner", library, 0);
+	player.execute({ cmd: "replace", ids: library.tracks.map((t) => t.id) });
+	const before = player.queueState();
+	const unavailable = { error: "unavailable" };
+	assert.deepEqual(player.control({ cmd: "play", query: "One" }), unavailable);
+	assert.deepEqual(player.execute({ cmd: "start", position: 1, revision: before.revision }), unavailable);
+	player.play();
+	assert.deepEqual(player.queueState(), before);
+	assert.match(player.error, /Pi Roam Audio/);
+	const wrong = bind(player, "other");
+	assert.equal(player.select(0), false);
+	assert.equal(wrong.items, undefined);
+	wrong.live.abort();
+	const audio = bind(player);
+	assert.equal(player.error, "");
+	assert.equal(audio.snapshot().phase, "idle");
+	player.play();
+	const item = audio.items?.current;
+	assert.ok(item?.blob);
+	assert.equal(await (await item.blob(new AbortController().signal)).text(), "first");
+	audio.live.abort();
+	assert.equal(item.available?.(), false);
+	assert.deepEqual(player.control({ cmd: "resume" }), unavailable);
+	const next = bind(player);
+	assert.equal(next.snapshot().phase, "idle");
+	assert.deepEqual(player.control({ cmd: "resume" }), { accepted: true });
+	assert.equal(next.items?.current.title, "One");
+});

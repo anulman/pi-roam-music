@@ -21,8 +21,7 @@ import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { approvedAudio } from "../audio-source.ts";
 import { declare } from "../debug-server.ts";
-import { allowAudio } from "../http.ts";
-import { output } from "../output-pins.ts";
+import { allowProviders } from "../http.ts";
 import { AudioSource } from "../output-registry.ts";
 import { music, remembered } from "../plugin.ts";
 import { Grant } from "./access.ts";
@@ -95,7 +94,7 @@ class Ledger {
 export default defineFacet((host, self) => {
 	declare(host, self);
 	self.contribute(Preferences, [remembered]);
-	allowAudio(host);
+	allowProviders(host);
 	host.serve(
 		AudioSource,
 		(_params, who, _access, live) => {
@@ -117,10 +116,6 @@ export default defineFacet((host, self) => {
 				guard: live.derive([guard], ([value]) => value),
 				verify: async ({ guard: previous }) => previous === guard.value && approvedAudio(sources.value),
 				allowed: live.derive([sources], ([list]) => approvedAudio(list)),
-				absent: live.derive(
-					[sources],
-					([list]) => list.kind === "ready" && !list.sources.some((s) => s.repository === output.id),
-				),
 			};
 		},
 		{
