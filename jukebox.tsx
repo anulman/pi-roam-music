@@ -1,16 +1,19 @@
 import type { SessionId } from "@earendil-works/pi-roam/v1";
-import { PageConnection, useAction, useHeld, useRegistry } from "@earendil-works/pi-roam/v1/web";
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { PageConnection, useAction, useHeld, useRegistry, useWorkspace } from "@earendil-works/pi-roam/v1/web";
+import { type ReactNode, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { Jukebox, type JukeView } from "./commands/jukebox.ts";
 import { RemoteControls } from "./commands/jukebox-action.tsx";
 import { type Action, command, type Listening, occurrence } from "./jukebox-client.ts";
 import { clock } from "./now-playing.tsx";
+import { AudioSource } from "./output-registry.ts";
 import styles from "./player.module.css";
 import type { Player } from "./player.ts";
 
 function useRoom(session: SessionId, tab: string) {
 	const connected = useRegistry(PageConnection) === "connected";
-	const room = useHeld(Jukebox, connected ? { session, tab } : undefined, ["view"]);
+	const source = useHeld(AudioSource, connected ? {} : undefined, ["allowed"]);
+	const allowed = source.kind === "ready" && source.held.data.allowed;
+	const room = useHeld(Jukebox, connected && allowed ? { session, tab } : undefined, ["view"]);
 	const box = room.kind === "ready" ? room.held.plain : undefined;
 	const view = room.kind === "ready" ? room.held.data.view : undefined;
 	const { overlap } = useAction(box);
@@ -43,7 +46,13 @@ function useRoom(session: SessionId, tab: string) {
 		box,
 		view,
 		delta: current?.delta,
-		failed: (!!current && current.delta === undefined) || room.kind === "failed" || room.kind === "unavailable",
+		failed:
+			source.kind === "failed" ||
+			source.kind === "unavailable" ||
+			(source.kind === "ready" && !allowed) ||
+			(!!current && current.delta === undefined) ||
+			room.kind === "failed" ||
+			room.kind === "unavailable",
 		overlap,
 	};
 }
@@ -127,9 +136,58 @@ function Clock({
 		</>
 	);
 }
-export function JukeboxPanel({ player, session, person }: { player: Player; session: SessionId; person: string }) {
-	useSyncExternalStore(player.subscribe, player.snapshot);
+type Panel = { player: Player; session: SessionId; person: string; children: ReactNode };
+export function JukeboxPanel(props: Panel) {
+	const active = props.player.listener?.session;
+	if (!active || active === props.session) return <QueuePanel {...props} />;
+	return <OtherSession key={active} {...props} active={active} />;
+}
+function OtherSession({ active, ...props }: Panel & { active: SessionId }) {
+	const { player, session } = props;
+	const a = useWorkspace(active, ["info"]);
+	const b = useWorkspace(session, ["info"]);
+	const listening = a.kind === "ready" ? `${a.held.data.info.name} (${active.slice(-6)})` : "listening session";
+	const current = b.kind === "ready" ? `${b.held.data.info.name} (${session.slice(-6)})` : "this session";
 	const pairs = player.pairs(session);
+	const viewing = pairs.viewedFrom === player.listener?.output.tab;
+	const target = viewing ? session : active;
+	return (
+		<>
+			<strong data-music-target="">{viewing ? `Viewing ${current}` : `Listening to ${listening}`}</strong>
+			<button
+				type="button"
+				onClick={() => {
+					pairs.viewedFrom = viewing ? undefined : player.listener?.output.tab;
+					player.queueViewChanged();
+				}}
+			>
+				{viewing ? `View listening session · ${listening}` : `View this session · ${current}`}
+			</button>
+			<QueuePanel
+				key={target}
+				{...props}
+				session={target}
+				remote={viewing ? undefined : session}
+				pauseLabel={`Pause ${listening} here`}
+				stopLabel={viewing ? `Stop for everyone in ${current}` : undefined}
+			/>
+		</>
+	);
+}
+function QueuePanel({
+	player,
+	session,
+	person,
+	children,
+	remote,
+	pauseLabel,
+	stopLabel,
+}: Panel & { remote?: SessionId; pauseLabel?: string; stopLabel?: string }) {
+	const pairs = player.pairs(session);
+	const showPersonal = (visible: boolean) => {
+		pairs.privateView = visible;
+		player.queueViewChanged();
+	};
 	const { box, view, failed, delta } = useRoom(session, pairs.tab);
 	const { run, pending } = useAction(box);
 	const [notice, setNotice] = useState("");
@@ -139,18 +197,34 @@ export function JukeboxPanel({ player, session, person }: { player: Player; sess
 	const here = listener?.session === session;
 	const pause = listener && (
 		<button type="button" onClick={() => player.leave(listener)}>
-			{here ? "Pause here" : "Pause other session here"}
+			{pauseLabel ?? "Pause here"}
 		</button>
 	);
 	if (!view || !box || delta === undefined)
 		return (
 			<section>
+				{children}
+				{failed && (
+					<button
+						type="button"
+						onClick={() => {
+							pairs.tab = crypto.randomUUID();
+							player.queueViewChanged();
+						}}
+					>
+						Retry session connection
+					</button>
+				)}
 				{failed ? "Jukebox unavailable." : listener ? "Buffering…" : "Connecting jukebox…"}
 				{pause}
 			</section>
 		);
-	const { queue, index, manage } = view;
+	const { queue, index } = view;
+	const manage = !remote && view.manage;
 	const row = queue[index];
+	const localPlayback =
+		!listener && (player.phase === "playing" || player.phase === "loading" || player.phase === "buffering");
+	const privateView = !listener && (!row || pairs.privateView || localPlayback);
 	const library = player.belongsTo(person) ? player.library : undefined;
 	const local = library?.tracks ?? [];
 	const paired = pairs.resolve(row, library);
@@ -170,18 +244,24 @@ export function JukeboxPanel({ player, session, person }: { player: Player; sess
 	const share = (op: "replace" | "append") => {
 		if (player.queue.entries !== entries || !player.belongsTo(person)) return;
 		pairs.retain(queue);
+		showPersonal(false);
 		void send({ op, tracks: pairs.publish(entries, view.revision) });
 	};
 	return (
 		<section data-jukebox="" className={styles.panel}>
-			<h3>Session jukebox</h3>
-			{row ? (
+			{privateView && children}
+			{row && !listener && library && (
+				<button type="button" disabled={localPlayback} onClick={() => showPersonal(!privateView)}>
+					{privateView ? (localPlayback ? "Pause to view session queue" : "Session queue") : "Private queue"}
+				</button>
+			)}
+			{row && !privateView && (
 				<>
 					<strong data-jukebox-title="">{row.title}</strong>
 					<div>
 						<Clock
 							key={`${view.epoch}:${view.revision}`}
-							view={view}
+							view={remote ? { ...view, manage: false } : view}
 							delta={delta}
 							player={player}
 							pending={pending}
@@ -250,7 +330,7 @@ export function JukeboxPanel({ player, session, person }: { player: Player; sess
 								</button>
 
 								<button type="button" disabled={pending} onClick={() => void send({ op: "stop" })}>
-									Stop for everyone
+									{stopLabel ?? "Stop for everyone"}
 								</button>
 								{!view.joined && (
 									<button type="button" disabled={pending} onClick={() => void send({ op: "reset" })}>
@@ -260,6 +340,7 @@ export function JukeboxPanel({ player, session, person }: { player: Player; sess
 							</>
 						)}
 					</div>
+					{remote && <RemoteControls from={remote} to={session} />}
 					{!paired && (
 						<small>
 							{library
@@ -326,7 +407,7 @@ export function JukeboxPanel({ player, session, person }: { player: Player; sess
 												onChange={(e) => {
 													const value = e.currentTarget.value;
 													pairs.pair(track, value === "" ? undefined : local[Number(value)]);
-													player.paired();
+													player.queueViewChanged();
 												}}
 											>
 												<option value="">Choose local recording</option>
@@ -357,8 +438,12 @@ export function JukeboxPanel({ player, session, person }: { player: Player; sess
 						</button>
 					)}
 				</>
-			) : (
-				<small>No tracks in this session yet.</small>
+			)}
+			{!row && (
+				<>
+					<small>No tracks in this session yet.</small>
+					{pause}
+				</>
 			)}
 			{manage && library && entries.length > 100 && (
 				<small>Session queues take up to 100 tracks. Shorten your private queue to import it.</small>
@@ -380,27 +465,7 @@ export function JukeboxPanel({ player, session, person }: { player: Player; sess
 					</div>
 				</>
 			)}
-			{view.admin && (
-				<label>
-					<input
-						type="checkbox"
-						checked={view.allowViewers}
-						disabled={pending}
-						onChange={(e) => {
-							const allowViewers = e.currentTarget.checked;
-							void run((ctx) => box.configure({ allowViewers }, ctx)).then((result) =>
-								setNotice(
-									result.kind === "done" && result.value
-										? ""
-										: "Viewer permission not confirmed. Check the current setting.",
-								),
-							);
-						}}
-					/>
-					Allow viewers to manage music
-				</label>
-			)}
-			{listener && !here && <RemoteControls from={session} to={listener.session} />}
+
 			{(notice || player.jukeboxError) && <small role="alert">{notice || player.jukeboxError}</small>}
 		</section>
 	);

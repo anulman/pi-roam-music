@@ -269,8 +269,3 @@
 .panel[data-jukebox] input {
 	margin-inline: 0;
 }
-.panel[data-jukebox] input[type="checkbox"] {
-	width: auto;
-	min-height: auto;
-	justify-self: start;
-}

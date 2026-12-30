@@ -1,8 +1,10 @@
+import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { Popover, usePopup } from "@earendil-works/pi-roam/v1/web";
 import { MeModalRoute, meRoute } from "@earendil-works/pi-roam/v1/web/chrome";
 import { openModalRoute } from "@earendil-works/pi-roam/v1/web/kit";
 import { type ReactNode, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { filterTracks } from "./discovery.ts";
+import { JukeboxPanel } from "./jukebox.tsx";
 import { local } from "./local.ts";
 import { NowPlaying } from "./now-playing.tsx";
 import { OutputPicker } from "./output-picker.tsx";
@@ -137,17 +139,75 @@ function Controls({ player }: { player: Player }) {
 	);
 }
 
-export function Mini({
-	player,
-	icon,
-	children,
-	visible,
-}: {
-	player: Player;
-	icon: ReactNode;
-	children: ReactNode;
-	visible: boolean;
-}) {
+type PanelProps = { player: Player; person: string; session?: SessionId; children: ReactNode };
+function PrivateQueue({ player }: { player: Player }) {
+	const { entries, revision } = player.queue;
+	const count = entries.length;
+	return (
+		<>
+			<NowPlaying player={player} />
+			{player.error && <span className={styles.reason}>{player.error}</span>}
+			{player.loading && <output>{player.loading}</output>}
+			<div className={styles.actions}>
+				<Controls player={player} />
+			</div>
+			{count > 0 && (
+				<details>
+					<summary>Queue ({count})</summary>
+					<div className={styles.cues}>
+						{entries.map((track, i) => (
+							<button
+								type="button"
+								key={`${i}:${track.id}`}
+								disabled={!player.hasOutput}
+								aria-current={player.queue.current === i ? "true" : undefined}
+								onClick={() => void player.select(i)}
+							>
+								{i + 1}. {track.title || track.filename || "Untitled track"}
+								{!player.playable(track) && " · Unsupported"}
+							</button>
+						))}
+					</div>
+					<button type="button" onClick={() => player.execute({ cmd: "clear", revision })}>
+						Clear queue
+					</button>
+				</details>
+			)}
+			{player.queueMessage && <small data-queue-status>{player.queueMessage}</small>}
+		</>
+	);
+}
+export function MusicPanel({ player, person, session, children, close }: PanelProps & { close?: () => void }) {
+	useSyncExternalStore(player.subscribe, player.snapshot);
+	if (player.library && !player.belongsTo(person)) return null;
+	const devices = player.devices();
+	const personal = !player.listener && <PrivateQueue player={player} />;
+	return (
+		<section data-music-panel="" className={styles.panel}>
+			{session ? (
+				<JukeboxPanel key={`${person}:${session}`} player={player} person={person} session={session}>
+					{personal}
+				</JukeboxPanel>
+			) : (
+				personal
+			)}
+			<button
+				type="button"
+				onClick={() => {
+					close?.();
+					openModalRoute(MeModalRoute, meRoute.format({ kind: "section", name: "music" }));
+				}}
+			>
+				{player.library ? "Music settings" : "Connect library"}
+			</button>
+			{devices && <OutputPicker devices={devices} />}
+			{children}
+		</section>
+	);
+}
+export function Mini({ icon, visible, ...props }: PanelProps & { icon: ReactNode; visible: boolean }) {
+	const { player } = props;
+	useSyncExternalStore(player.subscribe, player.snapshot);
 	const popup = usePopup();
 	if (!visible && !popup.open) return null;
 	const devices = player.devices();
@@ -158,8 +218,6 @@ export function Mini({
 		playing: "Playing",
 		idle: phase === "loading" ? "Loading" : player.track ? "Paused" : "Idle",
 	}[indicator];
-	const { entries, revision } = player.queue;
-	const count = entries.length;
 	return (
 		<Popover.Root popup={popup}>
 			<Popover.Trigger
@@ -175,49 +233,8 @@ export function Mini({
 			<Popover.Portal>
 				<Popover.Positioner side="top" align="end" sideOffset={8}>
 					<Popover.Popup className={styles.mini} data-music-popup="">
-						<Popover.Title className={styles.popupHeading}>
-							{player.listener ? "Session jukebox" : player.track ? "Now playing" : "Music"}
-						</Popover.Title>
-						{!player.listener && <NowPlaying player={player} />}
-						{player.error && <span className={styles.reason}>{player.error}</span>}
-						{player.loading && <output>{player.loading}</output>}
-						<div className={styles.actions}>
-							{!player.listener && <Controls player={player} />}
-							<button
-								type="button"
-								onClick={() => {
-									popup.onOpenChange(false);
-									openModalRoute(MeModalRoute, meRoute.format({ kind: "section", name: "music" }));
-								}}
-							>
-								{player.library ? "Music settings" : "Connect library"}
-							</button>
-						</div>
-						{!player.listener && count > 0 && (
-							<details>
-								<summary>Queue ({count})</summary>
-								<div className={styles.cues}>
-									{entries.map((track, i) => (
-										<button
-											type="button"
-											key={`${i}:${track.id}`}
-											disabled={!player.hasOutput}
-											aria-current={player.queue.current === i ? "true" : undefined}
-											onClick={() => void player.select(i)}
-										>
-											{i + 1}. {track.title || track.filename || "Untitled track"}
-											{!player.playable(track) && " · Unsupported"}
-										</button>
-									))}
-								</div>
-								<button type="button" onClick={() => player.execute({ cmd: "clear", revision })}>
-									Clear queue
-								</button>
-							</details>
-						)}
-						{player.queueMessage && <small data-queue-status>{player.queueMessage}</small>}
-						{devices && <OutputPicker devices={devices} />}
-						{children}
+						<Popover.Title className={styles.popupHeading}>Music</Popover.Title>
+						<MusicPanel {...props} close={() => popup.onOpenChange(false)} />
 					</Popover.Popup>
 				</Popover.Positioner>
 			</Popover.Portal>

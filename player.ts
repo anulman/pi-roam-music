@@ -183,7 +183,7 @@ export class Player {
 		}
 		return pairs;
 	}
-	paired = () => this.#notify();
+	queueViewChanged = () => this.#notify();
 	#shared?: ReturnType<typeof source>;
 	jukeboxError = "";
 	get sharedState() {

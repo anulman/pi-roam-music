@@ -17,7 +17,9 @@ export function selection(view: JukeView) {
 export type Listening = { session: SessionId; pairs: Pairings; output: Listener };
 
 export class Pairings {
-	readonly tab = crypto.randomUUID();
+	tab = crypto.randomUUID();
+	privateView = false;
+	viewedFrom?: string;
 	#pairs = new Map<string, { title: string; track: Track }>();
 	publish(tracks: readonly Track[], revision: number) {
 		return tracks.map((track) => {

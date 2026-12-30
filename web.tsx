@@ -25,8 +25,8 @@ import { useHasSavedAccess } from "./commands/saved.tsx";
 import { AccessPanel, AccessStatus, CommandControls, installAccessCard, remount } from "./commands/web.tsx";
 import { inspect } from "./debug-web.ts";
 import type { VoiceActivity } from "./duck.ts";
-import { JukeboxPanel, Playback } from "./jukebox.tsx";
-import { Mini, Music } from "./music.tsx";
+import { Playback } from "./jukebox.tsx";
+import { Mini, Music, MusicPanel } from "./music.tsx";
 import { origins } from "./origins.ts";
 import { output, provider } from "./output-pins.ts";
 import { AudioClients, AudioSource, Inbox, serveInbox } from "./output-registry.ts";
@@ -76,8 +76,9 @@ export default defineFacet((host, self) => {
 		const session = sessionOf(here.workspace);
 		return (
 			<TitleBarItem>
-				<Mini player={player} icon={<Note />} visible>
-					<JukeboxPanel key={`${person}:${session}`} player={player} session={session} person={person} />
+				<Mini player={player} person={person} session={session} icon={<Note />} visible>
+					<AccessStatus panel={panel} person={person} session={session} />
+					<small>To revoke temporary access, open the music note in the chat where you granted it.</small>
 				</Mini>
 			</TitleBarItem>
 		);
@@ -91,7 +92,10 @@ export default defineFacet((host, self) => {
 				const person = usePerson();
 				return person ? (
 					<div style={{ padding: 12, overflow: "auto", height: "100%", boxSizing: "border-box" }}>
-						<JukeboxPanel key={`${person}:${session}`} player={player} session={session} person={person} />
+						<MusicPanel player={player} person={person} session={session}>
+							<AccessStatus panel={panel} person={person} session={session} />
+							<small>To revoke temporary access, open the music note in the chat where you granted it.</small>
+						</MusicPanel>
 					</div>
 				) : null;
 			},
@@ -226,10 +230,13 @@ export default defineFacet((host, self) => {
 		if (library && !player.belongsTo(person)) return null;
 		return (
 			<>
-				<Mini player={player} icon={<Note />} visible={!!library?.tracks.length || saved || !!where.session}>
-					{where.session && (
-						<JukeboxPanel key={where.session} player={player} person={person} session={where.session} />
-					)}
+				<Mini
+					player={player}
+					person={person}
+					session={where.session}
+					icon={<Note />}
+					visible={!!library?.tracks.length || saved || !!where.session}
+				>
 					<AccessStatus panel={panel} person={person} session={where.session} conversation={where.conversation} />
 				</Mini>
 				{!!library?.tracks.length && where.session && where.conversation !== undefined && (
