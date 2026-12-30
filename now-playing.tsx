@@ -106,10 +106,15 @@ export function LockScreen({ person }: { person: string }) {
 	);
 }
 export function LockPolicy({ person, player }: { person: string; player: Player }) {
-	const { ready, on } = useLock(person);
+	const { slot } = useLock(person);
 	useLayoutEffect(() => {
-		player.configureLock(person, ready && on);
-		return () => player.configureLock(person, false);
-	}, [on, ready, person, player]);
+		const sync = () => player.configureLock(person, slot.ready() && slot.read());
+		const remove = slot.subscribe(sync);
+		sync();
+		return () => {
+			remove();
+			player.configureLock(person, false);
+		};
+	}, [slot, person, player]);
 	return null;
 }

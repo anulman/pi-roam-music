@@ -132,11 +132,11 @@ export const MusicPermissions = music.remote("permissions", {
 	methods: { forget: method(obj({ id: handle }), bool()) },
 });
 export const MusicReceiver = music.remote("receiver-v3", {
-	version: 1,
+	version: 2,
 	params: { session: SessionId, conversation: ConversationKey, tab: handle },
 	hostAddress: () => Server(),
 	admission: obj({}),
-	state: { pending: str(), revoked: bool() },
+	state: { guard: str(), pending: str(), revoked: bool() },
 	methods: {
 		take: method(obj({ id: handle }), union([nul(), Command])),
 		enable: method(obj({}), bool()),

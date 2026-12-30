@@ -1,7 +1,18 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { allow, constant, contribute, defineFacet, deny, forbidden, PI_WORKSPACE } from "@earendil-works/pi-roam/v1";
+import {
+	allow,
+	CallerKey,
+	constant,
+	contribute,
+	defineFacet,
+	deny,
+	forbidden,
+	PI_WORKSPACE,
+	SessionId,
+	str,
+} from "@earendil-works/pi-roam/v1";
 import { MyPreferences, readPreferenceValue } from "@earendil-works/pi-roam/v1/preferences";
 import { callerKey, RolePersons, ServerRuntime, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
@@ -18,6 +29,12 @@ import { DuckRequest, MusicPermissions, MusicReceiver, MusicSender, type Saved, 
 import { settingRequest } from "./duck-request.ts";
 import { channels, personal } from "./queue.ts";
 
+const ChatGuard = music.local("chat-guard", {
+	version: 1,
+	params: { session: SessionId, caller: CallerKey },
+	members: { identity: str() },
+});
+const holdMs = 30000;
 const key = (session: string, conversation: string) => JSON.stringify([session, conversation]);
 const digest = (...values: string[]) => createHash("sha256").update(JSON.stringify(values)).digest("hex");
 
@@ -34,6 +51,12 @@ class Ledger {
 	reconcile(people: readonly string[]) {
 		const owner = people.length === 1 ? digest(people[0]) : "";
 		const rows = this.db.prepare("UPDATE grants SET revoked=1 WHERE owner<>? AND revoked=0 RETURNING id").all(owner);
+		for (const row of rows) this.active.get(String(row.id))?.();
+	}
+	libraryChanged(person: string) {
+		const rows = this.db
+			.prepare("UPDATE grants SET revoked=1 WHERE owner=? AND revoked=0 RETURNING id")
+			.all(digest(person));
 		for (const row of rows) this.active.get(String(row.id))?.();
 	}
 	removed(session: string) {
@@ -82,12 +105,21 @@ export default defineFacet((host, self) => {
 	allowAudio(host);
 	host.serve(
 		AudioSource,
-		(_params, _who, _access, live) => {
+		(_params, who, _access, live) => {
+			if (who.kind !== "person") throw forbidden("Personal player only");
 			const runtime = live.registry(ServerRuntime);
 			const sources = live.follow((observer, ctx) => runtime.value.plugins.sources.listed(observer, ctx));
 			const preference = live.get(MyPreferences, { key: remembered.name }).current;
 			const guard = live.writable(crypto.randomUUID());
-			live.on(preference, () => guard.set(crypto.randomUUID()));
+			let previous: string | undefined;
+			live.on(preference, ({ value }) => {
+				const next = readPreferenceValue(remembered, value);
+				if (previous !== undefined && previous !== next) {
+					guard.set(crypto.randomUUID());
+					ledger?.libraryChanged(who.person);
+				}
+				previous = next;
+			});
 			return {
 				guard: live.derive([guard], ([value]) => value),
 				verify: async ({ guard: previous }) => previous === guard.value && approvedAudio(sources.value),
@@ -99,7 +131,7 @@ export default defineFacet((host, self) => {
 			};
 		},
 		{
-			linger: 30000,
+			linger: holdMs,
 			admit: (_params, who) => constant(who.kind === "person" ? allow({}) : deny("Personal player only")),
 		},
 	);
@@ -171,11 +203,27 @@ export default defineFacet((host, self) => {
 		{ admit: (_params, who) => constant(who.kind === "person" ? allow({}) : deny("Personal settings only")) },
 	);
 	host.serve(
+		ChatGuard,
+		({ session, caller }, self) => {
+			const access = self.get(SessionAccess, { session, callerKey: caller }).answer;
+			const guard = self.writable(crypto.randomUUID());
+			let last: string | undefined;
+			self.on(access, ({ value }) => {
+				const next = value?.ticks.includes("send") ? value.agentThing : "";
+				if (last !== undefined && last !== next) guard.set(crypto.randomUUID());
+				last = next;
+			});
+			return { identity: self.derive([guard], ([value]) => value) };
+		},
+		{ linger: holdMs },
+	);
+	host.serve(
 		MusicReceiver,
 		({ session, conversation }, principal, _access, self) => {
 			if (principal.kind !== "person") throw forbidden("Personal player only");
 			const person = principal.person;
 			const destination = key(session, conversation);
+			const chat = self.get(ChatGuard, { session, caller: callerKey(principal) });
 			const persons = self.get(RolePersons, { workspace: PI_WORKSPACE }).persons;
 			const preference = self.get(MyPreferences, { key: remembered.name }).current;
 			const matches = (library: string) => libraryId(readPreferenceValue(remembered, preference.value)) === library;
@@ -209,6 +257,7 @@ export default defineFacet((host, self) => {
 				if (saved && !matches(saved.library)) ledger?.forget(person, saved.id);
 			});
 			return {
+				guard: self.derive([chat.identity], ([value]) => value),
 				pending: self.derive([pending], ([id]) => id),
 				revoked: self.derive([revoked], ([flag]) => flag),
 				enable: async () => attach(),

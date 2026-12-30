@@ -32,6 +32,7 @@ export class Player {
 	#agent = false;
 	#epoch = 0;
 	#reads = new AbortController();
+	#scope?: object;
 	#pending = false;
 	#offline = false;
 	#guard?: string;
@@ -72,8 +73,11 @@ export class Player {
 		if (!ok) this.#reset();
 		this.#notify();
 	}
-	confirmAccess(epoch: number) {
-		if (epoch === this.#epoch && this.#pending) {
+	confirmAccess(epoch: number, scope: object) {
+		if (epoch !== this.#epoch) return;
+		if (this.#pending && this.#scope !== scope) this.revokeAccess();
+		this.#scope = scope;
+		if (this.#pending) {
 			this.#pending = false;
 			this.#notify();
 		}
@@ -138,6 +142,7 @@ export class Player {
 		const unsubscribe = driver.continuity?.subscribe(() => {
 			if (driver.continuity?.state === "held") this.transport(false);
 			if (driver.continuity?.state === "closed") end();
+			if (driver.continuity?.state === "live") this.#configure();
 			this.#notify();
 		});
 		if (unsubscribe) grant.signal.addEventListener("abort", unsubscribe, { once: true });
@@ -449,6 +454,7 @@ export class Player {
 	};
 	revokeAccess = () => {
 		diag("music.access.revoke");
+		this.#scope = undefined;
 		if (this.#agent) {
 			this.checkpoint();
 			this.#reset();

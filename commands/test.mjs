@@ -486,3 +486,31 @@ test(
 		await assert.rejects(env.run(() => {}));
 	},
 );
+
+test("remembered chat guard distinguishes restored access from uninterrupted access", async (t) => {
+	const env = await contextFor(t);
+	const read = () => env.run(async (receiver) => receiver.guard.value);
+	const first = await read();
+	assert.equal(await read(), first);
+	const store = await thingsStore(env.server.host, ctx);
+	const archive = (archived) => store.setArchived({ parent: store.pi, workspace: env.session, archived }, ctx);
+	await archive(true);
+	await assert.rejects(read());
+	await archive(false);
+	assert.notEqual(await read(), first);
+});
+test("library guard survives a transport gap but not preference removal and restoration", async (t) => {
+	const { AudioSource } = await import("../output-registry.ts");
+	const env = await contextFor(t);
+	const { server, browser, user, saved } = env;
+	await env.run(async (receiver, c) => assert.equal(await receiver.remember(saved, c), true));
+	const guard = (client) => client.root(async (c) => (await c.get(AudioSource, {})).guard.value, ctx);
+	const initial = await guard(browser);
+	const second = await server.client(user, ctx);
+	assert.equal(await guard(second), initial);
+	await env.run(async (receiver, c) => assert.equal(await receiver.restore(saved, c), true));
+	await env.preference("");
+	await env.preference(saved.library);
+	assert.notEqual(await guard(second), initial);
+	await env.run(async (receiver, c) => assert.equal(await receiver.restore(saved, c), false));
+});

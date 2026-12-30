@@ -55,11 +55,12 @@ type Binding = { tab: string; intent: "once" } | { tab: string; intent: "remembe
 export function CommandControls(props: Props) {
 	return <Scope key={JSON.stringify([props.person, props.session, props.conversation, props.library])} {...props} />;
 }
+type Confirmed = Receipt & { guard: string };
 function Scope(props: Props) {
 	const { player, person, library, conversation, session } = props;
 	const epoch = useSyncExternalStore(player.subscribe, player.epoch);
 	const { local } = useSavedAccess(person);
-	const remembered = useRef<Receipt | undefined>(undefined);
+	const remembered = useRef<Confirmed | undefined>(undefined);
 	const drop = useCallback(() => {
 		if (!remembered.current) return;
 		remembered.current = undefined;
@@ -82,7 +83,7 @@ function Scope(props: Props) {
 	}, [local, drop, person, library, conversation, session]);
 	return props.connected ? <Pair key={epoch} {...props} epoch={epoch} remembered={remembered} /> : null;
 }
-function Pair(props: Props & { epoch: number; remembered: { current: Receipt | undefined } }) {
+function Pair(props: Props & { epoch: number; remembered: { current: Confirmed | undefined } }) {
 	const { session, conversation, person, library, player, epoch, remembered } = props;
 	const { control, revokeAccess } = player;
 	const { saved, ready, local, forget, error } = useSavedAccess(person);
@@ -91,11 +92,17 @@ function Pair(props: Props & { epoch: number; remembered: { current: Receipt | u
 	const [remember, setRemember] = useState(false);
 	const [paired, setPaired] = useState(false);
 	const tab = binding?.tab;
-	const hold = useHeld(MusicReceiver, tab ? { session, conversation, tab } : undefined, ["pending", "revoked"]);
+	const hold = useHeld(MusicReceiver, tab ? { session, conversation, tab } : undefined, [
+		"pending",
+		"revoked",
+		"guard",
+	]);
 	const active = hold.kind === "ready" ? hold.held.plain : undefined;
 	const data = hold.kind === "ready" ? hold.held.data : undefined;
 	const pending = data?.pending;
-	const revoked = data?.revoked;
+	const guard = data?.guard;
+	const revoked =
+		data?.revoked || (!!data && (!guard || (!!remembered.current && remembered.current.guard !== guard)));
 	const { overlap } = useAction(active);
 	const attempted = useRef(false);
 	const last = useRef("");
@@ -153,7 +160,7 @@ function Pair(props: Props & { epoch: number; remembered: { current: Receipt | u
 			setNote("Access unavailable. Use one player tab on a personal Pi.");
 			return;
 		}
-		if (!active || paired) return;
+		if (!active || !guard || paired) return;
 		connected.current = true;
 		let live = true;
 		void overlap((ctx) => {
@@ -182,15 +189,15 @@ function Pair(props: Props & { epoch: number; remembered: { current: Receipt | u
 				release();
 				return;
 			}
-			remembered.current = binding.intent !== "once" ? binding.receipt : undefined;
-			player.confirmAccess(epoch);
+			remembered.current = binding.intent !== "once" ? { ...binding.receipt, guard } : undefined;
+			player.confirmAccess(epoch, remembered);
 			setPaired(true);
 			setNote("");
 		});
 		return () => {
 			live = false;
 		};
-	}, [active, binding, hold.kind, local, overlap, paired, release, revoked, forget, epoch, player, remembered]);
+	}, [active, binding, hold.kind, local, overlap, paired, release, revoked, forget, epoch, player, remembered, guard]);
 	useLayoutEffect(() => {
 		if (!binding || !paired || binding.intent === "once") return;
 		if (saved?.id !== binding.receipt.id) {
