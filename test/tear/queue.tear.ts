@@ -5,11 +5,11 @@ const tracks = ["A", "B", "C"].map((id) => ({ id, title: id, load: async () => n
 const q = host({
 	open() {
 		const q = new Queue();
-		q.edit({ cmd: "replace", ids: ["A", "B", "C"] }, tracks);
+		q.edit({ cmd: "replace", ids: ["A", "B", "C", "B"] }, tracks);
 		q.cue(1);
-		return q;
+		return { queue: q, order: [0, 1, 2, 3] };
 	},
-	act(q, a) {
+	act({ queue: q, order }, a) {
 		const before = q.revision;
 		const result = q.edit(
 			{ cmd: "move", position: a.from, to: a.to, revision: a.stale ? before - 1 : before },
@@ -17,21 +17,23 @@ const q = host({
 		);
 		assert(a.stale ? result === "stale" : result === undefined, "edit-result");
 		if (a.stale) assert(q.revision === before, "reject-stale");
+		else order.splice(a.to, 0, ...order.splice(a.from, 1));
+		assert(q.current === order.indexOf(1), "keep-selected-occurrence");
 	},
-	observe: (q) => ({ ids: q.entries.map((x) => x.id), current: q.track?.id }),
+	observe: ({ queue: q }) => ({ ids: q.entries.map((x) => x.id), current: q.track?.id }),
 });
 export default test({
 	id: "reorder",
 	hosts: { q },
 	maxSteps: 10,
 	concurrency: 2,
-	choices: () => [choice({ from: 0, to: 2 }), choice({ from: 2, to: 0 }), choice({ from: 1, to: 0, stale: true })],
+	choices: () => Array.from({ length: 16 }, (_, i) => choice({ from: i % 4, to: Math.floor(i / 4), stale: i === 1 })),
 	act(w, a) {
 		w.hosts.q.send(a);
 	},
 	check(w) {
 		const s = w.snapshots.q;
 		expect(s.current, "keep-track").toEqual("B");
-		expect([...s.ids].sort(), "keep-library").toEqual(["A", "B", "C"]);
+		expect([...s.ids].sort(), "keep-library").toEqual(["A", "B", "B", "C"]);
 	},
 });

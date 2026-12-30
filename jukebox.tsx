@@ -8,6 +8,7 @@ import { Control, clock, Sleeve, Timeline } from "./now-playing.tsx";
 import { AudioSource } from "./output-registry.ts";
 import styles from "./player.module.css";
 import type { Player } from "./player.ts";
+import { QueueHandle } from "./queue-handle.tsx";
 
 function useRoom(session: SessionId, tab: string) {
 	const connected = useRegistry(PageConnection) === "connected";
@@ -386,7 +387,12 @@ function QueuePanel({
 						{queue.map((track, i) => {
 							const mapped = pairs.resolve(track, library);
 							return (
-								<div className={styles.row} data-current={index === i || undefined} key={occurrence(track)}>
+								<div
+									data-queue-row=""
+									className={styles.row}
+									data-current={index === i || undefined}
+									key={occurrence(track)}
+								>
 									<div className={styles.entry}>
 										{manage ? (
 											<button
@@ -403,12 +409,15 @@ function QueuePanel({
 												{i + 1}. {track.title}
 											</strong>
 										)}
-										{manage && i > 0 && (
-											<Control
-												icon="up"
+										{manage && (
+											<QueueHandle
+												title={track.title}
+												index={i}
+												count={queue.length}
+												revision={view.revision}
 												disabled={pending}
-												onClick={() => void send({ op: "move", index: i, to: i - 1 })}
-											>{`Move ${i + 1} up`}</Control>
+												move={(to) => void send({ op: "move", index: i, to })}
+											/>
 										)}
 										{manage && (
 											<Control

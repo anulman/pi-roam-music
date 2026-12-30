@@ -8,7 +8,7 @@ const paths = {
 	next: "M4 5v14l11-7z M16 5h3v14h-3z",
 	previous: "M20 5v14L9 12z M5 5h3v14H5z",
 	stop: "M5 5h14v14H5z",
-	up: "M5 11l7-7 7 7-1.5 1.5L13 8v12h-2V8l-4.5 4.5z",
+	grip: "M8 4h3v3H8z M14 4h3v3h-3z M8 11h3v3H8z M14 11h3v3h-3z M8 18h3v3H8z M14 18h3v3h-3z",
 	remove: "M5 6.5 6.5 5 12 10.5 17.5 5 19 6.5 13.5 12 19 17.5 17.5 19 12 13.5 6.5 19 5 17.5 10.5 12z",
 	reset: "M4 3v8h8L8.6 7.6A6 6 0 1 1 6.4 15H4a8.2 8.2 0 1 0 3-9z",
 };

@@ -13,6 +13,7 @@ import { audioRequired, type Player } from "./player.ts";
 import type { Provider, SourceProps } from "./provider.ts";
 import { RememberContext } from "./providers/cloud/remember.tsx";
 import { batchLimit } from "./queue.ts";
+import { QueueHandle } from "./queue-handle.tsx";
 import titleStyles from "./status.module.css";
 import { readTags } from "./tags.ts";
 
@@ -150,6 +151,16 @@ type PanelProps = { player: Player; person: string; session?: SessionId; childre
 function PrivateQueue({ player }: { player: Player }) {
 	const { entries, revision } = player.queue;
 	const count = entries.length;
+	const list = useRef<HTMLDivElement>(null);
+	function reorder(position: number, to: number, keyboard: boolean) {
+		const result = player.execute({ cmd: "move", position, to, revision });
+		if (keyboard && !("error" in result))
+			requestAnimationFrame(() => {
+				if (player.queue.revision === revision + 1)
+					list.current?.children[to]?.querySelector<HTMLButtonElement>('[data-action="grip"]')?.focus();
+			});
+	}
+
 	return (
 		<>
 			<NowPlaying player={player} />
@@ -166,19 +177,31 @@ function PrivateQueue({ player }: { player: Player }) {
 			{count > 0 && (
 				<details>
 					<summary>Queue ({count})</summary>
-					<div className={styles.cues}>
-						{entries.map((track, i) => (
-							<button
-								type="button"
-								key={`${i}:${track.id}`}
-								disabled={!player.hasOutput}
-								aria-current={player.queue.current === i ? "true" : undefined}
-								onClick={() => void player.select(i)}
-							>
-								{i + 1}. {track.title || track.filename || "Untitled track"}
-								{!player.playable(track) && " · Unsupported"}
-							</button>
-						))}
+					<div className={styles.cues} ref={list}>
+						{entries.map((track, i) => {
+							const title = track.title || track.filename || "Untitled track";
+							return (
+								<div className={styles.entry} data-queue-row="" key={`${i}:${track.id}`}>
+									<button
+										type="button"
+										disabled={!player.hasOutput}
+										aria-current={player.queue.current === i ? "true" : undefined}
+										onClick={() => void player.select(i)}
+									>
+										{i + 1}. {title}
+										{!player.playable(track) && " · Unsupported"}
+									</button>
+									<QueueHandle
+										title={title}
+										index={i}
+										count={count}
+										revision={revision}
+										disabled={!player.available}
+										move={(to, keyboard) => reorder(i, to, keyboard)}
+									/>
+								</div>
+							);
+						})}
 					</div>
 					<button type="button" onClick={() => player.execute({ cmd: "clear", revision })}>
 						Clear queue
