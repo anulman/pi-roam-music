@@ -6,7 +6,7 @@ import { type ReactNode, useContext, useEffect, useRef, useState, useSyncExterna
 import { filterTracks } from "./discovery.ts";
 import { JukeboxPanel } from "./jukebox.tsx";
 import { local } from "./local.ts";
-import { NowPlaying } from "./now-playing.tsx";
+import { Control, NowPlaying, Sleeve } from "./now-playing.tsx";
 import { OutputPicker } from "./output-picker.tsx";
 import styles from "./player.module.css";
 import { audioRequired, type Player } from "./player.ts";
@@ -113,29 +113,35 @@ function Controls({ player }: { player: Player }) {
 			</button>
 		);
 	}
+	const current = player.queue.current;
 	const active = player.phase === "playing" || player.phase === "loading" || player.phase === "buffering";
 	return (
-		<>
+		<div className={styles.transport}>
+			<Control icon="previous" disabled={current <= 0} onClick={() => player.execute({ cmd: "previous" })}>
+				Previous
+			</Control>
 			{active ? (
-				<button type="button" onClick={() => player.pause()}>
+				<Control icon={player.phase === "loading" ? "stop" : "pause"} onClick={() => player.pause()}>
 					{player.phase === "loading" ? "Cancel" : "Pause"}
-				</button>
+				</Control>
 			) : (
-				<button type="button" className={styles.primary} onClick={player.play}>
+				<Control icon="play" onClick={player.play}>
 					{player.phase === "talking" ? "Resume" : player.phase === "error" ? "Retry" : "Play"}
-				</button>
+				</Control>
 			)}
+			<Control
+				icon="next"
+				disabled={current < 0 || !entries[current + 1]}
+				onClick={() => player.execute({ cmd: "next" })}
+			>
+				Next
+			</Control>
 			{player.phase === "playing" && (
-				<button type="button" onClick={() => player.pause(true)}>
+				<button className={styles.talk} title="Pause to talk" type="button" onClick={() => player.pause(true)}>
 					Talk
 				</button>
 			)}
-			{player.queue.entries[player.queue.current + 1] && player.queue.current >= 0 && (
-				<button type="button" onClick={() => player.execute({ cmd: "next" })}>
-					Next
-				</button>
-			)}
-		</>
+		</div>
 	);
 }
 
@@ -146,11 +152,16 @@ function PrivateQueue({ player }: { player: Player }) {
 	return (
 		<>
 			<NowPlaying player={player} />
+			{!count && player.library && (
+				<Sleeve
+					title={player.library.name}
+					detail={`${player.library.tracks.length} tracks`}
+					status="Your library"
+				/>
+			)}
 			{player.error && <span className={styles.reason}>{player.error}</span>}
-			{player.loading && <output>{player.loading}</output>}
-			<div className={styles.actions}>
-				<Controls player={player} />
-			</div>
+			{!player.track && player.loading && <output>{player.loading}</output>}
+			<Controls player={player} />
 			{count > 0 && (
 				<details>
 					<summary>Queue ({count})</summary>
@@ -183,7 +194,7 @@ export function MusicPanel({ player, person, session, children, close }: PanelPr
 	const devices = player.devices();
 	const personal = !player.listener && <PrivateQueue player={player} />;
 	return (
-		<section data-music-panel="" className={styles.panel}>
+		<section data-music-panel="" className={styles.player}>
 			{session ? (
 				<JukeboxPanel key={`${person}:${session}`} player={player} person={person} session={session}>
 					{personal}
@@ -191,17 +202,20 @@ export function MusicPanel({ player, person, session, children, close }: PanelPr
 			) : (
 				personal
 			)}
-			<button
-				type="button"
-				onClick={() => {
-					close?.();
-					openModalRoute(MeModalRoute, meRoute.format({ kind: "section", name: "music" }));
-				}}
-			>
-				{player.library ? "Music settings" : "Connect library"}
-			</button>
-			{devices && <OutputPicker devices={devices} />}
-			{children}
+			<div className={styles.utilities}>
+				<button
+					className={player.library ? undefined : styles.primary}
+					type="button"
+					onClick={() => {
+						close?.();
+						openModalRoute(MeModalRoute, meRoute.format({ kind: "section", name: "music" }));
+					}}
+				>
+					{player.library ? "Music settings" : "Connect library"}
+				</button>
+				{devices && <OutputPicker devices={devices} />}
+			</div>
+			<div className={styles.access}>{children}</div>
 		</section>
 	);
 }
@@ -233,7 +247,7 @@ export function Mini({ icon, visible, ...props }: PanelProps & { icon: ReactNode
 			<Popover.Portal>
 				<Popover.Positioner side="top" align="end" sideOffset={8}>
 					<Popover.Popup className={styles.mini} data-music-popup="">
-						<Popover.Title className={styles.popupHeading}>Music</Popover.Title>
+						<Popover.Title className={styles.hidden}>Music</Popover.Title>
 						<MusicPanel {...props} close={() => popup.onOpenChange(false)} />
 					</Popover.Popup>
 				</Popover.Positioner>

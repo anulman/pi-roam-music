@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useState, useSyncExternalSt
 import { Jukebox, type JukeView } from "./commands/jukebox.ts";
 import { RemoteControls } from "./commands/jukebox-action.tsx";
 import { type Action, command, type Listening, occurrence } from "./jukebox-client.ts";
-import { clock } from "./now-playing.tsx";
+import { Control, clock, Sleeve, Timeline } from "./now-playing.tsx";
 import { AudioSource } from "./output-registry.ts";
 import styles from "./player.module.css";
 import type { Player } from "./player.ts";
@@ -106,12 +106,12 @@ function Clock({
 	const duration = view.queue[view.index].duration;
 	const [preview, setPreview] = useState<number>();
 	return (
-		<>
-			<time data-jukebox-clock="">{clock((preview ?? pos) / 1000)}</time>
+		<Timeline shared position={(preview ?? pos) / 1000} duration={duration / 1000}>
 			{view.manage && duration > 0 && (
 				<input
 					type="range"
 					aria-label="Seek for everyone"
+					aria-valuetext={`${clock((preview ?? pos) / 1000)} of ${clock(duration / 1000)}`}
 					disabled={pending}
 					min={0}
 					max={duration - 1}
@@ -133,7 +133,7 @@ function Clock({
 					}}
 				/>
 			)}
-		</>
+		</Timeline>
 	);
 }
 type Panel = { player: Player; session: SessionId; person: string; children: ReactNode };
@@ -153,16 +153,18 @@ function OtherSession({ active, ...props }: Panel & { active: SessionId }) {
 	const target = viewing ? session : active;
 	return (
 		<>
-			<strong data-music-target="">{viewing ? `Viewing ${current}` : `Listening to ${listening}`}</strong>
-			<button
-				type="button"
-				onClick={() => {
-					pairs.viewedFrom = viewing ? undefined : player.listener?.output.tab;
-					player.queueViewChanged();
-				}}
-			>
-				{viewing ? `View listening session · ${listening}` : `View this session · ${current}`}
-			</button>
+			<header className={styles.target}>
+				<strong data-music-target="">{viewing ? `Viewing ${current}` : `Listening to ${listening}`}</strong>
+				<button
+					type="button"
+					onClick={() => {
+						pairs.viewedFrom = viewing ? undefined : player.listener?.output.tab;
+						player.queueViewChanged();
+					}}
+				>
+					{viewing ? `View listening session · ${listening}` : `View this session · ${current}`}
+				</button>
+			</header>
 			<QueuePanel
 				key={target}
 				{...props}
@@ -195,11 +197,17 @@ function QueuePanel({
 	const [search, setSearch] = useState("");
 	const listener = player.listener;
 	const here = listener?.session === session;
-	const pause = listener && (
-		<button type="button" onClick={() => player.leave(listener)}>
-			{pauseLabel ?? "Pause here"}
-		</button>
-	);
+	const pause =
+		listener &&
+		(pauseLabel && !here ? (
+			<button type="button" className={styles.otherPause} onClick={() => player.leave(listener)}>
+				{pauseLabel}
+			</button>
+		) : (
+			<Control icon="pause" onClick={() => player.leave(listener)}>
+				{pauseLabel ?? "Pause here"}
+			</Control>
+		));
 	if (!view || !box || delta === undefined)
 		return (
 			<section>
@@ -248,58 +256,80 @@ function QueuePanel({
 		void send({ op, tracks: pairs.publish(entries, view.revision) });
 	};
 	return (
-		<section data-jukebox="" className={styles.panel}>
-			{privateView && children}
-			{row && !listener && library && (
-				<button type="button" disabled={localPlayback} onClick={() => showPersonal(!privateView)}>
-					{privateView ? (localPlayback ? "Pause to view session queue" : "Session queue") : "Private queue"}
-				</button>
+		<section data-jukebox="" className={styles.deck}>
+			{(row || entries.length > 0) && (
+				<div className={styles.scope}>
+					<span>{privateView ? "Private queue" : "Session queue"}</span>
+					{row && !listener && library && (
+						<button
+							type="button"
+							className={styles.switcher}
+							disabled={localPlayback}
+							onClick={() => showPersonal(!privateView)}
+						>
+							{privateView ? (localPlayback ? "Pause to view session queue" : "Session queue") : "Private queue"}
+						</button>
+					)}
+				</div>
 			)}
+			{privateView && children}
+			{(notice || player.jukeboxError) && <small role="alert">{notice || player.jukeboxError}</small>}
 			{row && !privateView && (
 				<>
-					<strong data-jukebox-title="">{row.title}</strong>
-					<div>
-						<Clock
-							key={`${view.epoch}:${view.revision}`}
-							view={remote ? { ...view, manage: false } : view}
-							delta={delta}
-							player={player}
-							pending={pending}
-							send={send}
-						/>{" "}
-						·{" "}
-						{listener && here
-							? player.sharedState?.phase !== "playing"
-								? "Buffering"
-								: "Listening"
-							: view.playing
-								? "Playing in session"
-								: view.joined
+					<Sleeve
+						shared
+						title={row.title}
+						detail={`Track ${index + 1} of ${queue.length}${view.joined ? ` · ${view.joined} listening` : ""}`}
+						status={
+							here
+								? player.sharedState?.phase !== "playing"
 									? "Buffering"
-									: "No listeners"}
-					</div>
-					<label>
-						Session speed
-						<select
-							aria-label="Session speed"
-							value={view.rate}
-							disabled={!manage || pending}
-							onChange={(e) => void send({ op: "rate", rate: Number(e.currentTarget.value) })}
-						>
-							{Array.from(new Set([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, view.rate]))
-								.sort((a, b) => a - b)
-								.map((rate) => (
-									<option key={rate} value={rate}>
-										{rate}×
-									</option>
-								))}
-						</select>
-					</label>
-					<div className={styles.actions}>
-						{pause ?? (
-							<button
-								type="button"
-								className={styles.primary}
+									: "Listening"
+								: view.playing
+									? "Playing in session"
+									: view.joined
+										? "Buffering"
+										: "No listeners"
+						}
+					/>
+					<Clock
+						key={`${view.epoch}:${view.revision}`}
+						view={remote ? { ...view, manage: false } : view}
+						delta={delta}
+						player={player}
+						pending={pending}
+						send={send}
+					/>
+					<div className={styles.transport} data-other={(!!listener && !here) || undefined}>
+						<label className={styles.speed} title="Session speed">
+							<select
+								aria-label="Session speed"
+								value={view.rate}
+								disabled={!manage || pending}
+								onChange={(e) => void send({ op: "rate", rate: Number(e.currentTarget.value) })}
+							>
+								{Array.from(new Set([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, view.rate]))
+									.sort((a, b) => a - b)
+									.map((rate) => (
+										<option key={rate} value={rate}>
+											{rate}×
+										</option>
+									))}
+							</select>
+						</label>
+						{manage && (
+							<Control
+								icon="previous"
+								disabled={pending || index === 0}
+								onClick={() => void send({ op: "previous" })}
+							>
+								Previous
+							</Control>
+						)}
+						{here && pause}
+						{!listener && (
+							<Control
+								icon="play"
 								disabled={
 									pending || !paired || !player.playable(paired) || !player.available || !player.hasOutput
 								}
@@ -310,36 +340,34 @@ function QueuePanel({
 								}}
 							>
 								Play here
-							</button>
+							</Control>
 						)}
 						{manage && (
-							<>
-								<button
-									type="button"
-									disabled={pending || index === 0}
-									onClick={() => void send({ op: "previous" })}
-								>
-									Previous
-								</button>
-								<button
-									type="button"
-									disabled={pending || !queue[index + 1]}
-									onClick={() => void send({ op: "next" })}
-								>
-									Next
-								</button>
-
-								<button type="button" disabled={pending} onClick={() => void send({ op: "stop" })}>
-									{stopLabel ?? "Stop for everyone"}
-								</button>
-								{!view.joined && (
-									<button type="button" disabled={pending} onClick={() => void send({ op: "reset" })}>
-										Reset
-									</button>
-								)}
-							</>
+							<Control
+								icon="next"
+								disabled={pending || !queue[index + 1]}
+								onClick={() => void send({ op: "next" })}
+							>
+								Next
+							</Control>
+						)}
+						{manage && !view.joined && (
+							<Control icon="reset" disabled={pending} onClick={() => void send({ op: "reset" })}>
+								Reset
+							</Control>
 						)}
 					</div>
+					{manage && (
+						<button
+							className={styles.stopAll}
+							type="button"
+							disabled={pending}
+							onClick={() => void send({ op: "stop" })}
+						>
+							{stopLabel ?? "Stop for everyone"}
+						</button>
+					)}
+					{!here && pause}
 					{remote && <RemoteControls from={remote} to={session} />}
 					{!paired && (
 						<small>
@@ -348,100 +376,102 @@ function QueuePanel({
 								: "Connect your library in Music settings to listen here."}
 						</small>
 					)}
-					{queue.map((track, i) => {
-						const mapped = pairs.resolve(track, library);
-						return (
-							<div key={occurrence(track)}>
-								<div className={styles.actions}>
-									{manage ? (
-										<button
-											type="button"
-											aria-current={index === i ? true : undefined}
-											disabled={pending}
-											onClick={() => void send({ op: "select", index: i })}
-										>
-											{i + 1}. {track.title}
-										</button>
-									) : (
-										<strong>
-											{i + 1}. {track.title}
-										</strong>
-									)}
-									{manage && i > 0 && (
-										<button
-											type="button"
-											aria-label={`Move ${i + 1} up`}
-											disabled={pending}
-											onClick={() => void send({ op: "move", index: i, to: i - 1 })}
-										>
-											↑
-										</button>
-									)}
-									{manage && (
-										<button
-											type="button"
-											aria-label={`Remove ${i + 1}`}
-											disabled={pending}
-											onClick={() => void send({ op: "remove", index: i })}
-										>
-											Remove
-										</button>
-									)}
-								</div>
-								{local.length > 0 &&
-									(track === picking ? (
-										<>
-											{local.length > 100 && (
-												<input
-													type="search"
-													aria-label="Find local recording"
-													placeholder="Search local tracks"
-													value={search}
-													onChange={(e) => setSearch(e.currentTarget.value)}
-												/>
-											)}
-											<select
-												aria-label={`Local track ${i + 1}`}
-												disabled={here && i === index}
-												value={selected < 0 ? "" : selected}
-												onChange={(e) => {
-													const value = e.currentTarget.value;
-													pairs.pair(track, value === "" ? undefined : local[Number(value)]);
-													player.queueViewChanged();
+					<section className={styles.queue}>
+						<h3>Queue ({queue.length})</h3>
+						{queue.map((track, i) => {
+							const mapped = pairs.resolve(track, library);
+							return (
+								<div className={styles.row} data-current={index === i || undefined} key={occurrence(track)}>
+									<div className={styles.entry}>
+										{manage ? (
+											<button
+												type="button"
+												title={track.title}
+												aria-current={index === i ? true : undefined}
+												disabled={pending}
+												onClick={() => void send({ op: "select", index: i })}
+											>
+												{i + 1}. {track.title}
+											</button>
+										) : (
+											<strong title={track.title}>
+												{i + 1}. {track.title}
+											</strong>
+										)}
+										{manage && i > 0 && (
+											<Control
+												icon="up"
+												disabled={pending}
+												onClick={() => void send({ op: "move", index: i, to: i - 1 })}
+											>{`Move ${i + 1} up`}</Control>
+										)}
+										{manage && (
+											<Control
+												icon="remove"
+												disabled={pending}
+												onClick={() => void send({ op: "remove", index: i })}
+											>{`Remove ${i + 1}`}</Control>
+										)}
+									</div>
+									{local.length > 0 &&
+										(track === picking ? (
+											<>
+												{local.length > 100 && (
+													<input
+														type="search"
+														aria-label="Find local recording"
+														placeholder="Search local tracks"
+														value={search}
+														onChange={(e) => setSearch(e.currentTarget.value)}
+													/>
+												)}
+												<select
+													aria-label={`Local track ${i + 1}`}
+													disabled={here && i === index}
+													value={selected < 0 ? "" : selected}
+													onChange={(e) => {
+														const value = e.currentTarget.value;
+														pairs.pair(track, value === "" ? undefined : local[Number(value)]);
+														player.queueViewChanged();
+													}}
+												>
+													<option value="">Choose local recording</option>
+													{choices.map((j) => (
+														<option key={local[j].id} value={j}>
+															{j + 1}. {local[j].title}
+														</option>
+													))}
+												</select>
+											</>
+										) : (
+											<button
+												type="button"
+												onClick={() => {
+													setPicker(occurrence(track));
+													setSearch("");
 												}}
 											>
-												<option value="">Choose local recording</option>
-												{choices.map((j) => (
-													<option key={local[j].id} value={j}>
-														{j + 1}. {local[j].title}
-													</option>
-												))}
-											</select>
-										</>
-									) : (
-										<button
-											type="button"
-											onClick={() => {
-												setPicker(occurrence(track));
-												setSearch("");
-											}}
-										>
-											{mapped ? `Paired: ${mapped.title}` : "Pair this recording"}
-										</button>
-									))}
-							</div>
-						);
-					})}
-					{manage && (
-						<button type="button" disabled={pending} onClick={() => void send({ op: "clear" })}>
-							Clear session queue
-						</button>
-					)}
+												{mapped ? `Paired: ${mapped.title}` : "Pair this recording"}
+											</button>
+										))}
+								</div>
+							);
+						})}
+						{manage && (
+							<button type="button" disabled={pending} onClick={() => void send({ op: "clear" })}>
+								Clear session queue
+							</button>
+						)}
+					</section>
 				</>
 			)}
 			{!row && (
 				<>
-					<small>No tracks in this session yet.</small>
+					{!library ? (
+						<Sleeve title="No tracks yet" detail="Connect your library to start a queue." status="Session" />
+					) : (
+						<small>No tracks in this session yet.</small>
+					)}
 					{pause}
 				</>
 			)}
@@ -449,8 +479,10 @@ function QueuePanel({
 				<small>Session queues take up to 100 tracks. Shorten your private queue to import it.</small>
 			)}
 			{manage && library && entries.length > 0 && entries.length <= 100 && (
-				<>
-					<small>Share these titles with this session: {entries.map((t) => t.title).join(" · ")}</small>
+				<details data-import="">
+					<summary>Import private queue</summary>
+					<small>These titles stay visible to current and future session members until removed or cleared.</small>
+					<p className={styles.imports}>{entries.map((t) => t.title).join(" · ")}</p>
 					<div className={styles.actions}>
 						<button type="button" disabled={pending} onClick={() => share("replace")}>
 							Replace session queue
@@ -463,10 +495,8 @@ function QueuePanel({
 							Add to session queue
 						</button>
 					</div>
-				</>
+				</details>
 			)}
-
-			{(notice || player.jukeboxError) && <small role="alert">{notice || player.jukeboxError}</small>}
 		</section>
 	);
 }
