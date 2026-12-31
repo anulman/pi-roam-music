@@ -1,5 +1,5 @@
 import type { SessionId } from "@earendil-works/pi-roam/v1";
-import type { Command, Reply } from "./commands/contract.ts";
+import type { Command, LocalOffer, Reply } from "./commands/contract.ts";
 import type { JukeView } from "./commands/jukebox.ts";
 import { diag } from "./diagnostics.ts";
 import { discover, filterTracks } from "./discovery.ts";
@@ -531,6 +531,7 @@ export class Player {
 		this.#notify();
 		return end;
 	}
+	#played?: string;
 	#lastPhase?: Snapshot["phase"];
 	#change = () => {
 		this.#releaseSessionAudio();
@@ -563,7 +564,11 @@ export class Player {
 					this.#token++;
 					this.#driver?.dispatch({ type: "queue", selection: window.selection() });
 				}
-				if (snapshot.phase === "playing") this.#talk = false;
+				if (moved) this.#played = undefined;
+				if (snapshot.phase === "playing") {
+					this.#talk = false;
+					this.#played = snapshot.id;
+				}
 				const prior = this.#seconds;
 				this.#seconds = snapshot.phase === "ended" ? 0 : snapshot.position;
 				const transition = this.#lastPhase !== snapshot.phase;
@@ -683,6 +688,7 @@ export class Player {
 		const window = this.#window;
 		this.#window = undefined;
 		this.#lastPhase = undefined;
+		this.#played = undefined;
 		const shared = this.#shared;
 		this.#shared = undefined;
 		const listener = this.listener;
@@ -834,6 +840,69 @@ export class Player {
 			this.#notify();
 		}
 	};
+	localCue(person: string, session: SessionId) {
+		const pair = this.#binding;
+		if (
+			!pair ||
+			pair.person !== person ||
+			pair.driver.signal.aborted ||
+			!this.available ||
+			this.#switch ||
+			this.refreshing
+		)
+			return;
+		const listener = this.listener;
+		const state = listener ? this.sharedState : this.#active;
+		if (!state?.id) return;
+		const running = state.phase === "playing" || state.phase === "loading" || state.phase === "buffering";
+		if (listener) {
+			if (!running || listener.session !== session || !listener.output.active) return;
+			const { guard, barrier, epoch, lease } = listener.view;
+			return JSON.stringify([this.#epoch, this.#guard, listener.output.tab, guard, barrier, epoch, lease, state.id]);
+		}
+		if (
+			!this.belongsTo(person) ||
+			!this.track ||
+			(!running && (state.phase !== "paused" || this.#played !== state.id))
+		)
+			return;
+		return JSON.stringify([
+			this.#epoch,
+			this.#guard,
+			this.#generation,
+			this.#token,
+			state.id,
+			this.queue.revision,
+			running,
+			this.#agent,
+		]);
+	}
+	localIssue(cmd: LocalOffer["cmd"]) {
+		if (this.listener) return cmd === "pause" || cmd === "talk" ? "" : "Use the session jukebox on this device.";
+		const paused = this.#active?.phase === "paused";
+		switch (cmd) {
+			case "resume":
+				return paused ? "" : "This player is not paused.";
+			case "pause":
+			case "talk":
+				return paused ? "This player is already paused." : "";
+			case "next":
+			case "previous": {
+				const track = this.queue.entries[this.queue.current + (cmd === "next" ? 1 : -1)];
+				return track ? this.#unsupported(track) : "No track in that direction.";
+			}
+			default:
+				return "Unsupported player action.";
+		}
+	}
+	localAction(person: string, session: SessionId, cue: string, cmd: LocalOffer["cmd"]) {
+		if (!cue || this.localCue(person, session) !== cue || this.localIssue(cmd)) return false;
+		if (this.listener) {
+			this.leave(this.listener);
+			return true;
+		}
+		return "accepted" in this.#execute({ cmd }, this.#agent);
+	}
 	execute(command: Command): Result {
 		return this.#execute(command, false);
 	}

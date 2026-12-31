@@ -54,14 +54,16 @@ export function ForgetAccess({ person }: { person: string }) {
 		<section>
 			{saved && (
 				<>
-					<small>Agent playback and music details remembered for one conversation in this browser.</small>
+					<small>
+						Playback control, queue editing and library search remembered for one chat in this browser.
+					</small>
 					<button
 						type="button"
 						onClick={(event) => {
 							if (event.nativeEvent.isTrusted && document.visibilityState === "visible") void forget(saved.id);
 						}}
 					>
-						Revoke remembered music access
+						Revoke remembered library access
 					</button>
 				</>
 			)}

@@ -22,6 +22,7 @@ import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { libraryId } from "./commands/consent.ts";
 import { installJukeboxCard } from "./commands/jukebox-action.tsx";
 import { useHasSavedAccess } from "./commands/saved.tsx";
+import { installLocalControls } from "./commands/transport-card.tsx";
 import { AccessPanel, AccessStatus, CommandControls, installAccessCard, remount } from "./commands/web.tsx";
 import { inspect } from "./debug-web.ts";
 import type { VoiceActivity } from "./duck.ts";
@@ -62,11 +63,12 @@ export default defineFacet((host, self) => {
 	function AccessHint({ person }: { person: string }) {
 		const connected = useSyncExternalStore(player.subscribe, () => player.belongsTo(person));
 		return connected ? (
-			<small>To revoke temporary access, open the music note in the chat where you granted it.</small>
+			<small>To revoke temporary library access, open the music note in the chat where you granted it.</small>
 		) : null;
 	}
 	const panel = new AccessPanel();
 	installAccessCard(self, panel);
+	const LocalReceiver = installLocalControls(self, player);
 	const memory = new Memory(player);
 	installJukeboxCard(self);
 	pageHold(self, function Listener() {
@@ -257,6 +259,9 @@ export default defineFacet((host, self) => {
 				>
 					<AccessStatus panel={panel} person={person} session={where.session} conversation={where.conversation} />
 				</Mini>
+				{connected && where.session && where.conversation !== undefined && (
+					<LocalReceiver person={person} session={where.session} conversation={where.conversation} />
+				)}
 				{!!library?.tracks.length && where.session && where.conversation !== undefined && (
 					<CommandControls
 						connected={connected}

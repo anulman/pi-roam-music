@@ -187,9 +187,9 @@ test("Music sources, chat consent and player in Roam", { timeout: 180000 }, asyn
 					),
 				context,
 			);
-			await wait(named("Allow music access"));
-			await b.evaluate(`${named("Allow music access")}.click()`);
-			assert.equal(await b.evaluate(`!!${named("Revoke music access")}`), false);
+			await wait(named("Allow library access"));
+			await b.evaluate(`${named("Allow library access")}.click()`);
+			assert.equal(await b.evaluate(`!!${named("Revoke library access")}`), false);
 		};
 		const openPlayer = async () => {
 			await wait(`document.querySelector('[data-music-toggle]')`);
@@ -207,13 +207,13 @@ test("Music sources, chat consent and player in Roam", { timeout: 180000 }, asyn
 			);
 			assert.doesNotMatch(
 				await b.evaluate(`document.querySelector('[data-music]').innerText`),
-				/Silence|Reloaded|Allow music|Queue/,
+				/Silence|Reloaded|Allow library|Queue/,
 			);
 		};
 		await page.open(path);
 		await sourceOnly();
 		assert.deepEqual(await b.evaluate("[window.restored,window.listed,window.sound]"), [1, 1, 0]);
-		assert.equal(await b.evaluate(`document.body.innerText.includes('Revoke music access')`), false);
+		assert.equal(await b.evaluate(`document.body.innerText.includes('Revoke library access')`), false);
 		assert.equal(
 			await b.evaluate(`JSON.stringify([localStorage,sessionStorage]).includes('fake-offline-credential')`),
 			false,
@@ -231,16 +231,16 @@ test("Music sources, chat consent and player in Roam", { timeout: 180000 }, asyn
 		await wait(`document.querySelector('${rememberBox}')`);
 		assert.equal(await b.evaluate(`document.querySelector('${rememberBox}').checked`), false);
 		await b.click(rememberBox);
-		await press("Allow music access", "[data-music-access]");
+		await press("Allow library access", "[data-music-access]");
 		await wait(`document.body.innerText.includes('remembered here')`);
 		assert.equal(await b.evaluate("window.sound"), 0);
 		await page.open(chat);
 		await openPlayer();
-		await wait(named("Revoke music access"));
+		await wait(named("Revoke library access"));
 		assert.equal(await b.evaluate("window.sound"), 0);
 		if (process.env.MUSIC_SHOTS) await b.screenshot(`${process.env.MUSIC_SHOTS}/remembered-access.png`);
-		await press("Revoke music access");
-		await wait(`!${named("Revoke music access")}`);
+		await press("Revoke library access");
+		await wait(`!${named("Revoke library access")}`);
 		await page.open(path);
 		await wait(`document.querySelector('[data-music="player"]')`);
 		await b.evaluate(`${ui("Disconnect")}.click()`);
@@ -282,14 +282,14 @@ test("Music sources, chat consent and player in Roam", { timeout: 180000 }, asyn
 		await request("local");
 		assert.equal(await b.evaluate(`!!document.querySelector('[data-music-access] input')`), false);
 		if (process.env.MUSIC_SHOTS) await b.screenshot(`${process.env.MUSIC_SHOTS}/card.png`);
-		await press("Allow music access", "[data-music-access]");
-		await wait(named("Revoke music access"));
+		await press("Allow library access", "[data-music-access]");
+		await wait(named("Revoke library access"));
 		assert.equal(await b.evaluate("window.plays"), 0);
-		await press("Revoke music access", "[data-music-access]");
-		await wait(`!${named("Revoke music access")}`);
+		await press("Revoke library access", "[data-music-access]");
+		await wait(`!${named("Revoke library access")}`);
 		await request("regrant");
-		await press("Allow music access", "[data-music-access]");
-		await wait(named("Revoke music access"));
+		await press("Allow library access", "[data-music-access]");
+		await wait(named("Revoke library access"));
 		assert.equal(await b.evaluate("window.plays"), 0);
 		await openPlayer();
 		await wait(
@@ -349,7 +349,7 @@ test("Music sources, chat consent and player in Roam", { timeout: 180000 }, asyn
 		assert.equal(await b.evaluate("window.plays"), plays);
 		if (process.env.MUSIC_SHOTS) await b.screenshot(`${process.env.MUSIC_SHOTS}/agent.png`);
 		await b.click("[data-music-toggle]");
-		await press("Revoke music access");
+		await press("Revoke library access");
 		await wait(`document.querySelector('[data-music-popup]')?.innerText.includes('Queue (3)')`);
 		assert.deepEqual(
 			await b.evaluate(
@@ -357,7 +357,7 @@ test("Music sources, chat consent and player in Roam", { timeout: 180000 }, asyn
 			),
 			["1. Silence two", "2. Silence one", "3. Unrelated"],
 		);
-		await wait(`!${named("Revoke music access")}`);
+		await wait(`!${named("Revoke library access")}`);
 		assert.equal(await b.evaluate(`!!${named("Play")}`), false);
 		assert.equal(
 			await b.evaluate(

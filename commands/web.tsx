@@ -74,9 +74,9 @@ export function installAccessCard(self: FacetSelf, panel: AccessPanel) {
 			Array.isArray(details) ||
 			details.card !== view.card
 		)
-			return <small>Music · Request unavailable. Connect a library and ask again in one tab.</small>;
+			return <small>Private library request unavailable. Check the library and open this chat on one tab.</small>;
 		return (
-			<section className={styles.panel} key={view.card} data-music-access="" aria-label="Music access">
+			<section className={styles.panel} key={view.card} data-music-access="" aria-label="Library access">
 				{view.prompt}
 			</section>
 		);
@@ -285,7 +285,7 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 		if (revoked || (!active && (connected.current || hold.kind === "failed" || hold.kind === "unavailable"))) {
 			slot.release(tab);
 			release();
-			setNote("Access unavailable. Use one player tab on a personal Pi.");
+			setNote("This chat’s private library connection ended. Check your library and chat permissions.");
 			return;
 		}
 		if (!active || !guard || paired) return;
@@ -315,7 +315,7 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 			if (result.kind !== "done" || !result.value) {
 				slot.release(tab);
 				release();
-				setNote("Access not granted. Check this Pi and revoke any previous saved access.");
+				setNote("This chat could not connect to the library. Check for another connected tab or saved grant.");
 				return;
 			}
 			if (binding.intent === "remember" && !local.set(binding.receipt)) {
@@ -397,7 +397,7 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 		const result = await run((ctx) => offer.claim({ id: card }, ctx));
 		if (!allow || !current() || document.visibilityState !== "visible") return;
 		if (result.kind !== "done" || !result.value) {
-			setNote("Access not granted. Request a new card.");
+			setNote("Library request expired or unavailable.");
 			return;
 		}
 		attempted.current = true;
@@ -414,14 +414,14 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 			{binding ? (
 				<>
 					<button type="button" onClick={revoke}>
-						{paired ? "Revoke music access" : "Cancel pairing"}
+						{paired ? "Revoke library access" : "Cancel pairing"}
 					</button>
 					<small>
 						{!paired
 							? "Connecting…"
 							: binding.intent === "once"
-								? "Playback and details shared for this visit."
-								: "Playback and details shared · remembered here."}
+								? "This chat can control playback, edit your queue and search your library for this visit."
+								: "Playback control, queue editing and library search remembered for this chat."}
 					</small>
 				</>
 			) : (
@@ -434,7 +434,7 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 		<>
 			{!binding &&
 				(answered === card ? (
-					<small>{busy ? "Checking…" : "Music access not granted."}</small>
+					<small>{busy ? "Checking…" : "Library access not granted."}</small>
 				) : (
 					<Prompt canRemember={!!library && ready && !saved} answer={answer} />
 				))}
@@ -459,8 +459,9 @@ function Prompt({
 	return (
 		<>
 			<small>
-				Allow this chat’s agent to control playback and queues and search this library? File names, folders and tags
-				may stay in chat and reach the model.
+				Allow this chat’s agent to control private playback, inspect and edit your queue, and search this library?
+				File names, folders and tags may reach the model and stay in chat. Access lasts{" "}
+				{remember ? "until revoked for this chat and Dropbox connection in this browser." : "for this visit only."}
 			</small>
 			{canRemember && (
 				<label style={{ display: "flex", alignItems: "center" }}>
@@ -476,7 +477,7 @@ function Prompt({
 				</label>
 			)}
 			<button className={styles.primary} type="button" onClick={(e) => click(e, true)}>
-				Allow music access
+				Allow library access
 			</button>
 			<button type="button" onClick={(e) => click(e, false)}>
 				Not now
