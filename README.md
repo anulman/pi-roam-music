@@ -85,6 +85,10 @@ Search uses names, file types, available tags and folder labels. Tag coverage va
 
 The plugin uses no Spotify APIs. Only choose recordings you have permission to play.
 
+**Switching networks with direct Dropbox playback:** If a request for the current track gets no response headers or stops receiving bytes for four seconds, Music cancels that attempt and can request the same range and revision again. Byte progress resets the timer. Music retries at most twice, after 200 ms and 800 ms, without issuing another Play. If the first attempt times out, its replacement allows up to 150 seconds of inactivity so a long interruption can still recover with a final retry available. The last attempt uses four seconds again. These are inactivity limits, not a guarantee of uninterrupted playback. A suspended browser can delay timers.
+
+A retry on cellular can repeat data, up to 512 KiB extra across two retries of a 256 KiB page. A slow but silent connection may time out. If playback fails, check connectivity and resume manually. This policy does not apply to named libraries, neighboring tracks, authorization or catalog requests.
+
 ## Remember Dropbox
 
 In **Music → Dropbox**, enter the public App folder key and check **Remember Dropbox in this browser** before Continue. Even if you used the old version, authorize once with a new Dropbox code: older short-lived grants cannot be upgraded. Remember is off by default. It requests offline access with the same read-only scopes. On approval the connection is saved before listing files, so **Reconnect Dropbox** can retry after a network error without another code. **Refresh Dropbox** updates even a populated library, drops unavailable revisions from the queue and keeps remaining tracks in their selected order.

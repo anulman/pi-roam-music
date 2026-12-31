@@ -1,5 +1,8 @@
 import type { ReadPurpose } from "./driver-contract.ts";
 export const diagnosticCodes = Object.freeze([
+	"music.range.idle-headers",
+	"music.range.idle-body",
+	"music.range.retry",
 	"music.range.current-request",
 	"music.range.current-response",
 	"music.range.current-body",
@@ -72,9 +75,23 @@ export function diag(code: Code) {
 export function rangeTrace(purpose?: ReadPurpose) {
 	const capture = active;
 	if (!capture || !(purpose === "warm" || purpose === "prefetch" || purpose === "current")) return;
-	return (stage: "request" | "response" | "body" | "validated" | "abort" | "failed") => {
+	return (
+		stage:
+			| "request"
+			| "response"
+			| "body"
+			| "validated"
+			| "abort"
+			| "failed"
+			| "idle-headers"
+			| "idle-body"
+			| "retry",
+	) => {
 		if (capture !== active || capture.signal.aborted) return;
-		const code: Code = `music.range.${purpose}-${stage}`;
+		const code: Code =
+			stage === "idle-headers" || stage === "idle-body" || stage === "retry"
+				? `music.range.${stage}`
+				: `music.range.${purpose}-${stage}`;
 		const repeat = stage === "validated" && purpose !== "warm" ? "music.more.validated" : undefined;
 
 		const now = performance.now();

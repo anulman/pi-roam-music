@@ -106,7 +106,7 @@ async function library(pending: AbortSignal, grant?: Grant, initial?: ReturnType
 		token = value;
 		return value;
 	}
-	async function authorized(url: string, init: RequestInit, trace?: ReturnType<typeof rangeTrace>) {
+	async function authorized(url: string, init: RequestInit, trace?: ReturnType<typeof rangeTrace>, watch?: Watch) {
 		for (let attempt = 0; attempt < 2; attempt++) {
 			signal.throwIfAborted();
 			init.signal?.throwIfAborted();
@@ -123,12 +123,20 @@ async function library(pending: AbortSignal, grant?: Grant, initial?: ReturnType
 			headers.set("Authorization", `Bearer ${current.access}`);
 			try {
 				trace?.("request");
+				watch?.("headers");
 				const response = await request(url, { ...init, headers });
+				if (init.signal?.aborted) {
+					void response.body?.cancel().catch(() => {});
+					init.signal.throwIfAborted();
+				}
 				trace?.("response");
 				return response;
 			} catch (error) {
+				init.signal?.throwIfAborted();
 				if (!(error instanceof Expired) || !grant || attempt) throw error;
 				if (token === current) token = undefined;
+			} finally {
+				watch?.();
 			}
 		}
 		throw new Expired();
@@ -174,6 +182,7 @@ async function readBody(
 	count: number,
 	signal: AbortSignal,
 	trace: ReturnType<typeof rangeTrace>,
+	watch?: Watch,
 ) {
 	const reader = result.body?.getReader();
 	if (!reader) throw new DropboxError(invalid);
@@ -188,6 +197,7 @@ async function readBody(
 		)
 			throw new DropboxError(invalid);
 		trace?.("body");
+		watch?.("body");
 		const bytes = new Uint8Array(count);
 		let used = 0;
 		for (;;) {
@@ -198,6 +208,7 @@ async function readBody(
 			if (!value.length || used + value.length > count) throw new DropboxError(invalid);
 			bytes.set(value, used);
 			used += value.length;
+			watch?.("body");
 		}
 		if (used !== count) throw new DropboxError(invalid);
 		trace?.("validated");
@@ -211,7 +222,47 @@ async function readBody(
 	}
 }
 
-type Authorized = (url: string, init: RequestInit, trace?: ReturnType<typeof rangeTrace>) => Promise<Response>;
+type Watch = (stage?: "headers" | "body") => void;
+type Authorized = (
+	url: string,
+	init: RequestInit,
+	trace?: ReturnType<typeof rangeTrace>,
+	watch?: Watch,
+) => Promise<Response>;
+
+const idleMs = 4000;
+const recoveryMs = 150000;
+class IdleDownload extends InterruptedDownload {}
+
+async function timedDownload(
+	signal: AbortSignal,
+	ms: number,
+	trace: ReturnType<typeof rangeTrace>,
+	download: (signal: AbortSignal, watch?: Watch) => Promise<Uint8Array<ArrayBuffer>>,
+) {
+	signal.throwIfAborted();
+	const attempt = new AbortController();
+	const running = AbortSignal.any([signal, attempt.signal]);
+	const stopped = Promise.withResolvers<never>();
+	const cancel = () => stopped.reject(running.reason);
+	running.addEventListener("abort", cancel, { once: true });
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const watch: Watch = (stage) => {
+		clearTimeout(timer);
+		if (stage && !running.aborted)
+			timer = setTimeout(() => {
+				trace?.(stage === "headers" ? "idle-headers" : "idle-body");
+				attempt.abort(new IdleDownload(unreachable));
+			}, ms);
+	};
+	try {
+		return await Promise.race([stopped.promise, download(running, watch)]);
+	} finally {
+		watch();
+		running.removeEventListener("abort", cancel);
+	}
+}
+
 function rangeFile(authorized: Authorized, signal: AbortSignal, rev: string, size: number): RangeFile {
 	return {
 		size,
@@ -229,28 +280,35 @@ function rangeFile(authorized: Authorized, signal: AbortSignal, rev: string, siz
 			const combined = AbortSignal.any([stop, signal]);
 			combined.throwIfAborted();
 			const trace = rangeTrace(purpose);
+			const download = async (signal: AbortSignal, watch?: Watch) => {
+				const result = await authorized(
+					"https://content.dropboxapi.com/2/files/download",
+					{
+						method: "GET",
+						signal,
+						headers: {
+							"Dropbox-API-Arg": JSON.stringify({ path: `rev:${rev}` }),
+							Range: `bytes=${start}-${end}`,
+						},
+					},
+					trace,
+					watch,
+				);
+				return await readBody(result, `bytes ${start}-${end}/${size}`, count, signal, trace, watch);
+			};
+			let deadline = idleMs;
 			for (let attempt = 0; ; attempt++) {
 				try {
-					const result = await authorized(
-						"https://content.dropboxapi.com/2/files/download",
-						{
-							method: "GET",
-							signal: combined,
-							headers: {
-								"Dropbox-API-Arg": JSON.stringify({ path: `rev:${rev}` }),
-								Range: `bytes=${start}-${end}`,
-							},
-						},
-						trace,
-					);
-					return await readBody(result, `bytes ${start}-${end}/${size}`, count, combined, trace);
+					return active?.() ? await timedDownload(combined, deadline, trace, download) : await download(combined);
 				} catch (error) {
 					trace?.(combined.aborted ? "abort" : "failed");
 					combined.throwIfAborted();
 					if (!(error instanceof InterruptedDownload) || attempt >= 2 || !active?.()) throw error;
+					deadline = attempt === 0 && error instanceof IdleDownload ? recoveryMs : idleMs;
 					await backoff(attempt === 0 ? 200 : 800, combined);
 					combined.throwIfAborted();
 					if (!active()) throw error;
+					trace?.("retry");
 				}
 			}
 		},
