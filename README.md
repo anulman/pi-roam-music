@@ -7,7 +7,7 @@ Play your own audio in Pi Roam. Choose files in your personal settings, then con
 Music requires [Pi Roam Audio](https://github.com/anulman/pi-roam-audio) for all playback, including local files. Stop Voice before changing plugins. In Pi Roam 1.12, choose **Plugins → Add plugin**. Install and enable Audio first, then Music. Replace `FULL_COMMIT_SHA` with the exact Music commit you reviewed.
 
 ```text
-https://github.com/anulman/pi-roam-audio@acd48b7c868e824c18bcfe77481c1c1249b09338
+https://github.com/anulman/pi-roam-audio@a2052b525cf9b90039b90e29fe812ad5da249763
 https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA
 ```
 
@@ -18,7 +18,7 @@ If an administrator makes Music required, Roam also requires Audio. Install Audi
 Voice is optional. With no Voice or with stock Voice, use **Play**. For shared playback and speech ducking, install the matching [Voice build](https://github.com/anulman/pi-roam-voice) instead of stock Voice:
 
 ```text
-https://github.com/anulman/pi-roam-voice@6cf9c72ff6ddb6d98cd3d0032b0809aeaba1b6e0
+https://github.com/anulman/pi-roam-voice@f4bc3e9e5d4432c0c8d6425325a225e303053e16
 ```
 
 Developers who need a different player can [pair a custom driver in a private build](./LOCAL-DRIVER.md). Stock Music does not accept arbitrary local plugins.
