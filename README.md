@@ -4,12 +4,22 @@ Play your own audio in Pi Roam. Choose files in your personal settings, then con
 
 Existing-playback requests need a Roam build with generic submission hooks (not stock 1.12.0) and [Devices v0.1.1](https://github.com/anulman/pi-roam-devices/tree/e3d1ae42e9cd94b381cbd621c9a03d87efeeb290). Install Devices separately at that commit. Neither is required for the direct music note.
 
+## Named libraries
+
+Use the matching Audio revision below. See [Libraries in Settings](LIBRARY-SETTINGS.md), [Serve a browser folder](LOCAL-LIBRARY.md) and [Connect Dropbox](LIBRARY-DROPBOX.md). No existing files, grants or browser sign-ins are converted. You can keep using the personal sources below without opting in. The original browser Dropbox source is distinct from a named Dropbox library.
+
+**Who can see what:** A signed-in library owner can grant access by exact Pi person ID. A grant covers the collection, not a room, model or speaker. People with access can see titles, library name, owner ID and source availability and can retain the audio they receive. A folder host can infer which files are being read. Playback stays on the listening page, never announced in chat. The usual Audio lock-screen metadata still applies. Current-cue transport by a fresh request is separate from giving a chat access: no lookup by title, queue inspection, agent skip or session publication from a named library. Sharing an individual recording in the ordinary jukebox does not grant library access.
+
+**Transport and privacy:** Named sources send audio through your Pi in exact authorized ranges of at most 256 KiB. The server holds active catalogs and in-flight ranges in memory; there is no whole-track staging, recording-size cutoff or fallback to the legacy player. Sign-out, loss of connection, source removal and revocation can stop listening. Do not expect a revocation to recall data already delivered. Reopen after reconnecting. The server stores the library name, owner, grants and opaque source binding in `server/anulman.music-libraries.sqlite` under its private data directory. Backups may contain this information. The fixed Music connections Thing binds encrypted Dropbox credentials in Pi Secrets; neither that Thing nor chat membership grants access. Trust the Pi operator and installed plugins. Reverting or uninstalling code does not erase grants or remove a provider authorization. Disconnect via Settings before removal and revoke provider access separately. Never restore stale access lists over newer revocations.
+
+**Costs:** Opening loads metadata in batches of 100 (at most 10,000 entries; see each connector for tighter limits). The Pi admits 256 libraries, 32 concurrent catalog holds, eight per listener and four concurrent range requests per catalog. A slow source or saturated service can require reopening. Compressed range playback depends on the matched Audio decoder and browser, not the extension. M4A with its index at the end can take several serial reads to check and again to start, particularly over Dropbox. MP3 seeks based on coarse variable-bitrate tables can be off by seconds or skip/repeat near the end. Prefer constant-bitrate MP3 or indexed AAC for precise seeks. Canonical PCM WAV and supported FLAC use the existing range path. Direct selected files are unchanged.
+
 ## Install
 
 Music requires [Pi Roam Audio](https://github.com/anulman/pi-roam-audio) for all playback, including local files. Stop Voice before changing plugins. In Pi Roam 1.12, choose **Plugins → Add plugin**. Install and enable Audio first, then optional Voice, then Music. Remove in reverse order, one at a time. Reload all pages and ensure workers use matching contracts. Replace `FULL_COMMIT_SHA` with the exact Music commit you reviewed.
 
 ```text
-https://github.com/anulman/pi-roam-audio@eceea51d9f436ddcb8ccbe20f64cd8d8a24ecc9d
+https://github.com/anulman/pi-roam-audio@606113dd5dc2703a41846137fb615f4e99363089
 https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA
 ```
 
@@ -20,7 +30,7 @@ If an administrator makes Music required, Roam also requires Audio. Install Audi
 Voice is optional. With no Voice or with stock Voice, use **Play**. For shared playback and speech ducking, install the matching [Voice build](https://github.com/anulman/pi-roam-voice) instead of stock Voice:
 
 ```text
-https://github.com/anulman/pi-roam-voice@1eecb506b7e32e122416e1058689b544d3b72514
+https://github.com/anulman/pi-roam-voice@dca291443e4debaa57ae560137056b1334e0dc68
 ```
 
 Developers who need a different player can [pair a custom driver in a private build](./LOCAL-DRIVER.md). Stock Music does not accept arbitrary local plugins.
@@ -56,7 +66,7 @@ With matching builds, **Start Voice** prepares shared audio automatically. Music
 
 Music uses the two speech flags in `badlogic.voice/activity` v1. On a shared route Audio targets 20% gain while either speaker is active and restores normal gain after both are quiet for 350 ms. Activity carries no audio or text. Voice activity never sends Talk, Play or Resume.
 
-Music gives the verified Pi Roam Audio driver display labels and revocable access to the selected queue entry and its neighbors. During playback, Audio can read one page of up to 256 KiB for each adjacent FLAC entry. Only the selected track plays. Audio owns the single main-window player and its Media Session. Local files, personal server tracks and supported Dropbox FLAC streams need no plugin worker or host extension. Provider credentials remain in Music. Private playback sends no recording to the Pi server. If you [share a recording](#share-a-recording), Pi relays the requested bytes. These checks govern access among trusted plugins on the same page. They do not sandbox plugins.
+Music gives the verified Pi Roam Audio driver display labels and revocable access to the selected queue entry and its neighbors. During playback, Audio can read one page of up to 256 KiB for each adjacent FLAC entry. Only the selected track plays. Audio owns the single main-window player and its Media Session. Local files, personal server tracks and supported Dropbox FLAC streams need no plugin worker or host extension. Provider credentials remain in Music. Legacy personal playback sends no recording to the Pi server. Named libraries use the relay described above. If you [share a recording](#share-a-recording), Pi relays the requested bytes. These checks govern access among trusted plugins on the same page. They do not sandbox plugins.
 
 ## Private queue
 
@@ -138,7 +148,7 @@ Pi keeps up to eight 256 KiB pages in memory per share, even for small files. It
 
 ### Control existing playback
 
-Ask by text, prompt template or Voice to pause, pause to talk, or resume the selected private track. **Play** without a title and **Resume** use the exact selection, even a paused track restored after reload. No prior play, library grant or second tap is required. Reloading alone never starts music. If nothing is selected, these commands never pick the first track. The agent interprets your message and may misunderstand it. This is not speaker verification. Disconnect in Devices to disable these requests. The music note and system controls still work.
+Ask by text, prompt template or Voice to pause, pause to talk, or resume the selected private track. **Play** without a title and **Resume** use the exact selection, even a paused track restored after reload. No prior play, chat library grant or second tap is required by Music. Access to the recording is still required, and browser autoplay policy may require a manual Play. Reloading alone never starts music. If nothing is selected, these commands never pick the first track. The agent interprets your message and may misunderstand it. This is not speaker verification. Disconnect in Devices to disable these requests. The music note and system controls still work.
 
 Keep one chat composer open on the listening page. Voice can still control that page when you switch apps or lock the screen, provided the browser, Voice and the audio route stay active. A chat pane hidden inside Pi is not eligible. Returning to Pi does not repeat a command.
 
@@ -148,7 +158,7 @@ Next and previous also require library permission in that same chat on that same
 
 ### Allow private library access
 
-On a single-person Pi, connect a library and return to a trusted chat. Ask for library access with this chat open in one tab. The agent can request an inline card with `music_access`. Only you can select **Allow library access**. Choose **Not now** to decline. Reply in chat to continue. Requesting or approving access does not start playback. Approval lets the main agent control playback, search and see limited metadata, and inspect and edit your queue. Names, tags, immediate folder labels, file names, counts and queue information may reach the model and stay in chat history. File contents and provider credentials are never returned by the tools. Old control-only permissions do not carry over.
+Named libraries are not eligible for chat access. On a single-person Pi, connect a personal source and return to a trusted chat. Ask for library access with this chat open in one tab. The agent can request an inline card with `music_access`. Only you can select **Allow library access**. Choose **Not now** to decline. Reply in chat to continue. Requesting or approving access does not start playback. Approval lets the main agent control playback, search and see limited metadata, and inspect and edit your queue. Names, tags, immediate folder labels, file names, counts and queue information may reach the model and stay in chat history. File contents and provider credentials are never returned by the tools. Old control-only permissions do not carry over.
 
 By default this lasts only for the current visit. With a remembered Dropbox library you can first check **Remember for this chat and Dropbox connection on this browser**. One saved chat per browser profile and person. Restore requires the same Pi, person, browser profile, session, conversation and Dropbox authorization. It does not issue searches, replay commands or start playback. A second person on the Pi disables agent access. Only one tab can control a conversation and only one conversation can control a tab at a time.
 
@@ -164,11 +174,11 @@ Existing valid saved permissions work even if the previous allowance ran out. If
 
 ## Installation and verification
 
-Original MIT plugin, distributed from the Pi Speech Music 0.9.1 sources for Pi Roam 1.12.0. No runtime npm dependencies. Uses `preferenceSection`, `composerPart`, `toolCard`, `Http`, `RolePersons`, Chord remotes and the main worker's `HarnessPlugins` extension. This local candidate targets the reviewed generic submission API on Node 26.15.1. No host files are patched.
+Original MIT plugin, distributed from the Pi Speech Music 0.9.1 sources for Pi Roam 1.12.0. No runtime npm dependencies. Uses `preferenceSection`, `composerPart`, `toolCard`, `Http`, `RolePersons`, Chord remotes and the main worker's `HarnessPlugins` extension. Named libraries use `pi.secrets` and `pi.sign-in`. Existing-playback requests additionally need the generic submission API. Tested on Node 26.15.1. No host files are patched.
 
-Installing a plugin grants it access to your Pi. Adding a source in **Plugins → Add plugin** affects the whole Pi, not just one workspace. Wait until calls are idle: applying web changes remounts every open page. Reload after installation to get the new content policy. Audio permits `blob:` media. Music permits connections to the Dropbox API and content hosts. It does not allow third-party scripts. Selecting files does not upload them. Only an explicit recording share lets the host relay their contents. Provider credentials are not shared with listeners or the host. Dropbox receives its own authorization requests. Other trusted same-origin plugins share the page's privileges. Provider requests go to the selected provider. Don't enter credentials in chat. The player does not persist the library or audio. Shared tool results are subject to conversation retention.
+Installing a plugin grants it access to your Pi. Adding a source in **Plugins → Add plugin** affects the whole Pi, not just one workspace. Wait until calls are idle: applying web changes remounts every open page. Reload after installation to get the new content policy. Audio permits `blob:` media. Music permits connections to the Dropbox API and content hosts. It does not allow third-party scripts. With personal sources, selecting files does not upload them. Only an explicit recording share relays them through Pi; personal provider credentials stay in the browser. Named libraries instead relay requested ranges through Pi, persist configuration and grants, and keep Dropbox authorization in the server vault. Listeners never receive provider credentials. Dropbox receives its own authorization requests. Other trusted same-origin plugins share the page's privileges. Provider requests go to the selected provider. Don't enter credentials in chat. The player does not persist the named track catalog or audio. Shared tool results are subject to conversation retention.
 
-To remove the saved preference before rolling back, revoke remembered music access and select Forget Dropbox first. Otherwise the encrypted record can be used again by a compatible release. To roll back, disconnect in Music, revoke provider access if needed, then remove the source from Plugins and reload. No database migration is needed.
+Disconnect named libraries separately before rollback. To remove the saved personal preference, revoke remembered music access and select Forget Dropbox first. Otherwise the encrypted record can be used again by a compatible release. To roll back, disconnect in Music, revoke provider access if needed, then remove the source from Plugins and reload. No database migration is needed.
 
 For a development checkout run `npm install --ignore-scripts`, `npm run check`, `npm test`, `npm run test:tear` (Bun on PATH) and `npm run test:page` with Node 26.15.1 or newer. For the browser test, set `CHROMIUM_BIN` if Chromium isn't on the default path and optionally `MUSIC_SHOTS` to a private screenshot folder. Tests use synthetic fixtures, a scripted model, isolated Roam servers and simulated audio events. They don't certify live accounts, Vivaldi or physical iPhone audio routing.
 
