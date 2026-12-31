@@ -224,11 +224,13 @@ export function serveJukebox(
 			const runtime = live.registry(ServerRuntime);
 			const sharing = media.get(session)!;
 			const requests = live.writable<Demand[]>([]);
+			let lifetime: AbortSignal | undefined;
 			if (who.kind !== "person") throw forbidden("Session members only");
 			const pulse = live.writable(0);
 
 			live.open(
 				async (ctx) => {
+					lifetime = ctx.abortSignal;
 					const update = () => {
 						if (!ctx.abortSignal?.aborted) pulse.set(pulse.value + 1);
 					};
@@ -252,7 +254,9 @@ export function serveJukebox(
 				view: live.derive([pulse, rights], () => ({ ...queue.view(page, current()), ...sharing.info(who.person) })),
 				share: async (input, ctx) =>
 					current().manage
-						? sharing.share(input, ctx, runtime.value, tab, (pages) => requests.set(pages))
+						? sharing.share(input, ctx, runtime.value, tab, (pages) => {
+								if (!lifetime?.aborted) requests.set(pages);
+							})
 						: "denied",
 				unshare: async ({ id }, ctx) => rights.value.read && sharing.unshare(id, ctx.principal, rights.value.admin),
 				transfer: async (request, ctx) =>
