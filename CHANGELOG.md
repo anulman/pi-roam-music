@@ -1,6 +1,10 @@
 # Changes
 
-## Unreleased
+## [0.18.1]
+
+Offer a rolling private Dropbox buffer to Audio 0.10.1 and support both matched Git adapter pairs. Older npm Audio retains its existing playback path with the prior Git Voice.
+
+## Earlier changes
 
 Ask Voice or chat to jump to a timestamp or move forward or back within the selected private track. No library grant needed. A seek never starts playback or changes tracks.
 

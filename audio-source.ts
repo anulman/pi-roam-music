@@ -1,5 +1,5 @@
 import type { SourcesListing } from "@earendil-works/pi-roam/v1/server";
-import { isAudio, npmAudio, output } from "./output-pins.ts";
+import { isAudio, npmAudio, output, previousAudio } from "./output-pins.ts";
 
 export function audioSource(list: SourcesListing) {
 	if (list.kind !== "ready") return;
@@ -27,7 +27,7 @@ export function audioSource(list: SourcesListing) {
 		artifact?.kind === "git" &&
 		artifact.ref.kind === "commit" &&
 		artifact.url === "https://github.com/anulman/pi-roam-audio" &&
-		artifact.commit === output.commit
+		(artifact.commit === output.commit || artifact.commit === previousAudio)
 	)
 		return row;
 }

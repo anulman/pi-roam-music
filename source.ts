@@ -110,6 +110,13 @@ export function source(track: Track, permission?: ReadAccess) {
 			return bytes;
 		},
 	};
+	const revision = file.privateRevision?.();
+	if (revision && permission) {
+		item.windowLease = () => ({
+			signal: AbortSignal.any([revision, access.signal, permission.signal()]),
+			active: () => permission.playing(item.id),
+		});
+	}
 	if (!track.file && stream) {
 		item.rangeOnly = (track.bytes ?? 0) > limit;
 		item.resolve = async (signal, route, accepts) => {

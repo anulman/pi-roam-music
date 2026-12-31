@@ -40,7 +40,7 @@ import { LibraryWatch } from "./library-web.tsx";
 import { localPlayback, Mini, Music, MusicPanel } from "./music.tsx";
 import { installOrigin } from "./origin-web.ts";
 import { origins } from "./origins.ts";
-import { output, provider } from "./output-pins.ts";
+import { clientKey } from "./output-pins.ts";
 import { AudioClients, AudioSource, Inbox, NpmInbox, serveInbox } from "./output-registry.ts";
 
 import { Player } from "./player.ts";
@@ -154,7 +154,7 @@ export default defineFacet((host, self) => {
 			},
 		}),
 	]);
-	const key = Object.freeze({ audio: output.commit, npmAudio: "0.10", provider });
+	const key = clientKey();
 	const portFor = serveInbox(host);
 	let binding: { person: string; port: object; guard: string; close?: () => void } | undefined;
 	self.contribute(AudioClients, key);

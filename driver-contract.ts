@@ -3,6 +3,8 @@ import type { ClientDevices } from "./device-contract.ts";
 export type ReadPurpose = "current" | "prefetch" | "warm";
 export interface MediaFile {
 	available?(): boolean;
+	/** Immutable, privately readable revision. Abort on any loss of read authority. */
+	windowLease?(): { signal: AbortSignal; active(): boolean };
 	blob?(signal: AbortSignal): Blob | Promise<Blob>;
 	size: number;
 	mime: string;

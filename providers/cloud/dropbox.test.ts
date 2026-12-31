@@ -279,3 +279,36 @@ test("playback diagnostics distinguish validated range data from invalid bodies 
 	playback.close();
 	library.dispose?.();
 });
+
+test("only a live playback lease can retain a private Dropbox revision", async (t) => {
+	fixture(t, grant, page, new Response(null, { status: 403 }));
+	const library = await (await beginDropbox(key)).complete("test", open());
+	const track = library.tracks[0];
+	assert.equal(source(track).item.windowLease, undefined);
+	let active = "";
+	const permission = new AbortController();
+	const access = { signal: () => permission.signal, playing: (id: string) => active === id };
+	const current = source(track, access),
+		next = source(track, access);
+	const a = current.item.windowLease!(),
+		b = next.item.windowLease!();
+	active = current.item.id;
+	assert(a.active() && !b.active());
+	next.close();
+	assert(b.signal.aborted && !a.signal.aborted);
+	await assert.rejects(current.item.read(0, 3, open(), "prefetch"));
+	assert(a.signal.aborted);
+});
+for (const cause of ["disconnect", "dispose"])
+	test(`private window closes on ${cause}`, async (t) => {
+		fixture(t, grant, page);
+		const library = await (await beginDropbox(key)).complete("test", open());
+		const permission = new AbortController();
+		const { item } = source(library.tracks[0], { signal: () => permission.signal, playing: () => true });
+		const lease = item.windowLease!();
+		assert(!lease.signal.aborted);
+		if (cause === "disconnect") permission.abort();
+		else library.dispose?.();
+		assert(lease.signal.aborted);
+		await assert.rejects(item.read(0, 3, open()));
+	});

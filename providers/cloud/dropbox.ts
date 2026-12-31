@@ -5,6 +5,8 @@ import type { Library, RangeFile, Track } from "../../provider.ts";
 import { identify } from "../../queue-memory.ts";
 
 export class DropboxError extends Error {}
+class Denied extends DropboxError {}
+class MissingRevision extends DropboxError {}
 class InterruptedDownload extends DropboxError {}
 export class Expired extends DropboxError {
 	constructor() {
@@ -59,10 +61,10 @@ async function request(url: string, options: RequestInit): Promise<Response> {
 	)
 		throw new Expired();
 	if (response.status === 409)
-		throw new DropboxError("Dropbox couldn’t open that file or folder. Check the path and reconnect.");
+		throw new MissingRevision("Dropbox couldn’t open that file or folder. Check the path and reconnect.");
 	if (response.status >= 500) throw new DropboxError("Dropbox is unavailable. Try again later.");
 	if (response.status === 429) throw new DropboxError("Dropbox is busy. Try again later.");
-	if (!response.ok) throw new DropboxError(denied);
+	if (!response.ok) throw new Denied(denied);
 	return response;
 }
 
@@ -87,6 +89,7 @@ function checkToken(data: Record<string, unknown> | null, renewed = false) {
 async function library(pending: AbortSignal, grant?: Grant, initial?: ReturnType<typeof checkToken>): Promise<Library> {
 	const closed = new AbortController();
 	const signal = AbortSignal.any([pending, closed.signal]);
+	const revoked = new AbortController();
 	const handles = new Map<string, string>();
 	let token = initial;
 	let renewing: Promise<ReturnType<typeof checkToken>> | undefined;
@@ -141,7 +144,20 @@ async function library(pending: AbortSignal, grant?: Grant, initial?: ReturnType
 		}
 		throw new Expired();
 	}
-	const refresh = () => list(authorized, signal, handles);
+	const refresh = () =>
+		list(
+			async (...args) => {
+				try {
+					return await authorized(...args);
+				} catch (error) {
+					if (error instanceof Expired || error instanceof Denied) revoked.abort();
+					throw error;
+				}
+			},
+			signal,
+			handles,
+			AbortSignal.any([signal, revoked.signal]),
+		);
 	const tracks = await refresh();
 	signal.throwIfAborted();
 	return {
@@ -263,8 +279,19 @@ async function timedDownload(
 	}
 }
 
-function rangeFile(authorized: Authorized, signal: AbortSignal, rev: string, size: number): RangeFile {
+function rangeFile(
+	authorized: Authorized,
+	signal: AbortSignal,
+	rev: string,
+	size: number,
+	authority: AbortSignal,
+): RangeFile {
+	let missing: AbortController | undefined;
 	return {
+		privateRevision() {
+			missing ??= new AbortController();
+			return AbortSignal.any([authority, missing.signal]);
+		},
 		size,
 		async read(start, count, stop, purpose, active) {
 			const end = start + count - 1;
@@ -301,6 +328,7 @@ function rangeFile(authorized: Authorized, signal: AbortSignal, rev: string, siz
 				try {
 					return active?.() ? await timedDownload(combined, deadline, trace, download) : await download(combined);
 				} catch (error) {
+					if (error instanceof MissingRevision) missing?.abort();
 					trace?.(combined.aborted ? "abort" : "failed");
 					combined.throwIfAborted();
 					if (!(error instanceof InterruptedDownload) || attempt >= 2 || !active?.()) throw error;
@@ -315,7 +343,12 @@ function rangeFile(authorized: Authorized, signal: AbortSignal, rev: string, siz
 	};
 }
 
-async function list(authorized: Authorized, signal: AbortSignal, handles: Map<string, string>) {
+async function list(
+	authorized: Authorized,
+	signal: AbortSignal,
+	handles: Map<string, string>,
+	privateRevision: AbortSignal,
+) {
 	const tracks: Track[] = [];
 	const seen = new Set<string>();
 	let cursor: string | undefined;
@@ -360,7 +393,7 @@ async function list(authorized: Authorized, signal: AbortSignal, handles: Map<st
 						id,
 						title,
 						detail: labels.directory,
-						file: rangeFile(authorized, signal, rev, size),
+						file: rangeFile(authorized, signal, rev, size, privateRevision),
 					},
 					relative,
 				),

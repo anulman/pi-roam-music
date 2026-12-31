@@ -42,12 +42,18 @@ These are source expressions for the new release, **not a publication announceme
 
 | Plugin | npm source | Git alternative for this build |
 | --- | --- | --- |
-| Audio | `npm:pi-roam-audio@^0.10.0` | `https://github.com/anulman/pi-roam-audio@deca06d73c538bb9718dcd39d530d0f59107c11f` |
-| Voice (optional) | None | `https://github.com/anulman/pi-roam-voice@33ab9faf376a7246dff14fba5a1ce401edb202f8` |
-| Music | `npm:pi-roam-music@^0.18.0` | Full Music commit from the same release |
+| Audio | `npm:pi-roam-audio@^0.10.1` | `https://github.com/anulman/pi-roam-audio@f4e9bac7f928b3923b041078f13ee6dd0be7b796` |
+| Voice (optional) | None | `https://github.com/anulman/pi-roam-voice@49a0a6ed735b0d79e64af597ae4ad8af9ded7e51` |
+| Music | `npm:pi-roam-music@^0.18.1` | Full Music commit from the same release |
 | Devices (optional) | `npm:pi-roam-devices@^0.1.1` | See [controls below](#which-controls-work-on-my-pi) |
 
 Use one source per plugin, in the order shown. Audio and Music can both use npm, both use matching Git sources, or use one of each. Shared speech still needs the exact forked Voice commit. The playback checks look at the running sources, stable resolved versions (Audio 0.10.x and Music 0.18.x for npm) and matching adapter declarations, not just the requested range. A branch, folder, prerelease or matching name alone won’t work. Pi checks for updates; installation is manual.
+
+### Updating from 0.18.0
+
+Stop calls before updating and reload every page after applying changes. With npm, update Audio and Music before switching Git Voice to 0.4.0. Either npm patch can come first. The previous exact Git Audio (`deca06d73c538bb9718dcd39d530d0f59107c11f`) and Voice (`33ab9faf376a7246dff14fba5a1ce401edb202f8`) remain a supported pair with this Music. Either matched pair can use npm Audio 0.10.1 instead. Audio 0.10.0 with Music supports the previous Voice only. Music 0.18.0 does not support the new Git pair. Do not cross the previous and current Git pairs; mixed Git deployments may temporarily lose playback. For rollback use the previous pair together with Music 0.18.0 or its exact Git build (`c894836c929a02622910e48fd8981af72c9dc9ca`). Restore compatible service software separately, never old access grants.
+
+Use Audio 0.10.1 and Music 0.18.1 (or their matched Git builds) for the private Dropbox reserve. Earlier adapters still support ordinary playback. Only the new managed recorder needs Audio 0.10.1 with Voice 0.4.0; older Audio permits file import in Voice alone.
 
 ### Which controls work on my Pi?
 
@@ -61,7 +67,7 @@ Use one source per plugin, in the order shown. Audio and Music can both use npm,
 For the last two rows, **both** the host’s `SendProvenance` and `SubmissionAccepted` hooks and Devices are required. The Git option is below. Installing Devices on stock gives you the directory, not the hooks. See [the host candidate](https://github.com/anulman/pi-roam-devices#reproduce); this recipe doesn’t patch Pi.
 
 ```text
-https://github.com/anulman/pi-roam-devices@e3d1ae42e9cd94b381cbd621c9a03d87efeeb290
+https://github.com/anulman/pi-roam-devices@b3633e5bd37620bb7fdafb6b5884ed0487e8ed43
 ```
 
 “Resume” uses the exact selection, even a restored paused track. It never chooses a song. Keep one composer open on the listening page. Ask in a fresh signed-in message with Send access; the attachment, page and player must still match within 15 seconds. Don’t repeat an unconfirmed command without checking the player. Disconnect Devices to disable these page controls.
@@ -145,6 +151,8 @@ Use the matching Audio revision above. See [Libraries in Settings](LIBRARY-SETTI
 - **Navidrome, Jellyfin or Plex**: [Prepare a personal server](providers/servers/README.md). The Pi operator first allows the server's exact HTTPS origin. Direct browser access requires CORS.
 
 The plugin uses no Spotify APIs. Only choose recordings you have permission to play.
+
+**Personal Dropbox read-ahead:** With a matching Audio driver, the current player starts without waiting for a reserve, then aims to keep at least 30 seconds of source bytes ahead at 1× and reuse recent history for rewinds. This may use mobile data earlier, including the rest of a short track, and up to 20 MiB of additional in-memory pages plus temporary reads. Pause stops filling; stop, permission loss and disposal release the window. A remote denial cannot recall previously delivered bytes before the page learns about it. Keep Pi connected: the reserve can bridge provider stalls after filling, not loss of session authority. Slow connections, cold seeks, rate changes, browser suspension and decoder limits can still cause interruptions. No new caching for named libraries, unversioned servers, recording shares or speech.
 
 **Switching networks with direct Dropbox playback:** If a request for the current track gets no response headers or stops receiving bytes for four seconds, Music cancels that attempt and can request the same range and revision again. Byte progress resets the timer. Music retries at most twice, after 200 ms and 800 ms, without issuing another Play. If the first attempt times out, its replacement allows up to 150 seconds of inactivity so a long interruption can still recover with a final retry available. The last attempt uses four seconds again. These are inactivity limits, not a guarantee of uninterrupted playback. A suspended browser can delay timers.
 
