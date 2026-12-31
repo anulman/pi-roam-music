@@ -360,8 +360,17 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 			}
 			const command = result.value;
 			if (!checkValue(Control, command)) {
-				const accepted = "accepted" in control(command);
-				setNote(accepted ? "" : "Command not available.");
+				const reply = control(command);
+				const accepted = "accepted" in reply;
+				if (accepted) setNote("");
+				else if (player.listener) setNote("This device is listening to a session. Use the session controls.");
+				else if (!player.available) setNote("Private playback is unavailable. Check the player connection.");
+				else if ("error" in reply && reply.error === "no_match") setNote("No matching track.");
+				else if ("error" in reply && reply.error === "ambiguous") setNote("More than one track matched.");
+				else if (command.cmd === "resume" && !player.track) setNote("No private track to resume.");
+				else if (command.cmd === "resume" && ["playing", "loading", "buffering"].includes(player.phase))
+					setNote("This player is not paused.");
+				else setNote("Playback command declined. Check the current track and output.");
 				void overlap((ctx) => active.reply({ id: pending, value: accepted }, ctx));
 				return;
 			}

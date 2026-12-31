@@ -6,6 +6,7 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import styles from "../player.module.css";
 import type { Player } from "../player.ts";
 import { LOCAL_TOOL, LocalControls, type LocalOffer } from "./contract.ts";
+import { visibleTap } from "./tap.ts";
 
 type Scope = { session: SessionId; conversation: ConversationKey; person: string };
 type Action = Scope & { offer: LocalOffer; apply: (event: Event) => Promise<string> };
@@ -71,18 +72,27 @@ export function installLocalControls(self: FacetSelf, player: Player) {
 					const issue = player.localIssue(cmd);
 					if (issue) return issue;
 					used = true;
-					const start = performance.now();
-					const result = await overlap((ctx) => receiver.claim(offer, ctx));
-					if (result.kind !== "done" || !result.value || !valid() || performance.now() - start > 4000)
-						return unavailable;
-					if (
-						(cmd === "resume" || cmd === "next" || cmd === "previous") &&
-						navigator.userActivation?.isActive === false
-					)
-						return "Tap the control in the music player to continue.";
-					return player.localAction(person, session, cue, cmd)
-						? ""
-						: "The player changed or declined the action. Check the music player.";
+					return (
+						(await visibleTap(
+							window,
+							document,
+							async () => {
+								const result = await overlap((ctx) => receiver.claim(offer, ctx));
+								return result.kind === "done" && result.value;
+							},
+							() => {
+								if (!valid()) return unavailable;
+								if (
+									(cmd === "resume" || cmd === "next" || cmd === "previous") &&
+									navigator.userActivation?.isActive === false
+								)
+									return "Tap the control in the music player to continue.";
+								return player.localAction(person, session, cue, cmd)
+									? ""
+									: "The player changed or declined the action. Check the music player.";
+							},
+						)) ?? unavailable
+					);
 				},
 			};
 			actions.set(id, action);
