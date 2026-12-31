@@ -288,10 +288,13 @@ test("Music sources, chat consent and player in Roam", { timeout: 180000 }, asyn
   })()`);
 		await sourceOnly();
 		assert.equal(await b.evaluate("window.plays"), 0);
-		await b.evaluate(
-			`(()=>{const url=new URL(location.href);url.searchParams.delete('modal');history.pushState({},'',url);dispatchEvent(new PopStateEvent('popstate'));})()`,
-		);
-		await wait(`!document.querySelector('[data-music]')`);
+		const closeSettings = async () => {
+			await b.evaluate(
+				`(()=>{history.pushState({},'',${JSON.stringify(chat)});dispatchEvent(new PopStateEvent('popstate'));})()`,
+			);
+			await wait(`!document.querySelector('[data-music]')`);
+		};
+		await closeSettings();
 		await request("local");
 		assert.equal(await b.evaluate(`!!document.querySelector('[data-music-access] input')`), false);
 		if (process.env.MUSIC_SHOTS) await b.screenshot(`${process.env.MUSIC_SHOTS}/card.png`);
@@ -385,7 +388,21 @@ test("Music sources, chat consent and player in Roam", { timeout: 180000 }, asyn
 		await sourceOnly();
 		await press("Disconnect", "[data-music]");
 		await wait(`document.querySelector('[data-music="setup"]')`);
-		assert.equal(await b.evaluate(`!!document.querySelector('[data-music-toggle]')`), false);
+		await closeSettings();
+		await openPlayer();
+		await wait(`document.querySelector('[data-music-popup]')?.innerText.includes('Connect library')`);
+		assert.equal(
+			await b.evaluate(
+				`!!document.querySelector('[data-music-popup] :is([data-queue-row],[data-now-playing],[data-import])')`,
+			),
+			false,
+		);
+		assert.doesNotMatch(
+			await b.evaluate(`document.querySelector('[data-music-popup]').innerText`),
+			/Play library from start|Private queue|Silence|Unrelated/,
+		);
+		await press("Connect library");
+		await wait(`document.querySelector('[data-music="setup"]')`);
 	} finally {
 		await page.close(context);
 	}
