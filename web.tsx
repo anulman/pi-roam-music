@@ -59,6 +59,12 @@ function Note() {
 export default defineFacet((host, self) => {
 	inspect(host, self);
 	const player = new Player();
+	function AccessHint({ person }: { person: string }) {
+		const connected = useSyncExternalStore(player.subscribe, () => player.belongsTo(person));
+		return connected ? (
+			<small>To revoke temporary access, open the music note in the chat where you granted it.</small>
+		) : null;
+	}
 	const panel = new AccessPanel();
 	installAccessCard(self, panel);
 	const memory = new Memory(player);
@@ -91,7 +97,7 @@ export default defineFacet((host, self) => {
 				status={status}
 			>
 				<AccessStatus panel={panel} person={person} session={session} />
-				<small>To revoke temporary access, open the music note in the chat where you granted it.</small>
+				<AccessHint person={person} />
 			</Mini>
 		);
 	});
@@ -106,7 +112,7 @@ export default defineFacet((host, self) => {
 					<div style={{ padding: 12, overflow: "auto", height: "100%", boxSizing: "border-box" }}>
 						<MusicPanel player={player} person={person} session={session}>
 							<AccessStatus panel={panel} person={person} session={session} />
-							<small>To revoke temporary access, open the music note in the chat where you granted it.</small>
+							<AccessHint person={person} />
 						</MusicPanel>
 					</div>
 				) : null;
