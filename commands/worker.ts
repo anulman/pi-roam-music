@@ -1,12 +1,25 @@
-import { type Context, contribute, defineFacet, obj, opt, plugin, SessionId } from "@earendil-works/pi-roam/v1";
+import {
+	type Context,
+	contribute,
+	defineFacet,
+	type JsonValue,
+	obj,
+	opt,
+	type PersonId,
+	plugin,
+	SessionId,
+	type SignInId,
+} from "@earendil-works/pi-roam/v1";
 import { conversationKey, inputAuthor, inputChat, inputMentions } from "@earendil-works/pi-roam/v1/harness";
 import {
 	type ConversationId,
 	chord,
 	defineExtension,
+	type EntryId,
 	type Harness,
 	InboxDoc,
 	LiveDoc,
+	type SubmissionId,
 	type ToolExecutionApi,
 	type Tx,
 	WorkerRuntime,
@@ -41,7 +54,18 @@ const Devices = plugin("anulman.devices").registry<
 		matches(api: ToolExecutionApi, ctx: Context, target: { attachment: string }): Promise<boolean>;
 	}
 >("origin", { version: 1 });
-type Ticket = Omit<sessions.AcceptedSubmission, "kind" | "value"> & {
+// Optional receipt surface on hosts with submission provenance. Stock 1.12 does not export its type.
+type Receipt = {
+	session: SessionId;
+	conversationId: ConversationId;
+	entryId?: EntryId;
+	submissionId: SubmissionId;
+	kind: string;
+	personId: PersonId;
+	signInId: SignInId;
+	value: JsonValue;
+};
+type Ticket = Omit<Receipt, "kind" | "value"> & {
 	durable: Harness;
 	page: string;
 	nonce: string;
@@ -49,7 +73,7 @@ type Ticket = Omit<sessions.AcceptedSubmission, "kind" | "value"> & {
 	grant?: string;
 	expires: number;
 };
-function decode({ kind, value, ...record }: sessions.AcceptedSubmission, durable: Harness): Ticket | undefined {
+function decode({ kind, value, ...record }: Receipt, durable: Harness): Ticket | undefined {
 	if (kind !== "input" || !record.entryId || !value || typeof value !== "object" || Array.isArray(value)) return;
 	const { page, nonce, attachment, grant } = value;
 	if (
@@ -139,7 +163,7 @@ export default defineFacet((host, facet) => {
 	}
 	const accepted = Reflect.get(sessions, "SubmissionAccepted");
 	if (accepted)
-		facet.contribute(accepted, (event: sessions.AcceptedSubmission) => {
+		facet.contribute(accepted, (event: Receipt) => {
 			clear();
 			const durable = currentHarness?.();
 			if (!durable) return;
