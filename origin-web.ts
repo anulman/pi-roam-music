@@ -3,16 +3,10 @@ import { PageConnection, useAction, useHost } from "@earendil-works/pi-roam/v1/w
 import { usePaneShown } from "@earendil-works/pi-roam/v1/web/layout";
 import * as sessions from "@earendil-works/pi-roam/v1/web/sessions";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { useLayoutEffect } from "react";
 import type { AccessPanel } from "./commands/web.tsx";
 import { type Action, Attachment, Origin } from "./origin.ts";
 import type { Player } from "./player.ts";
-
-const visible = () => document.visibilityState === "visible";
-function visibility(change: () => void) {
-	document.addEventListener("visibilitychange", change);
-	return () => document.removeEventListener("visibilitychange", change);
-}
 
 // Neither an existing grant nor a delivery to this document can substitute for the original cue and attachment.
 export function stamp(
@@ -61,11 +55,11 @@ export function installOrigin(self: FacetSelf, player: Player, panel: AccessPane
 	return function useOrigin(person: PersonId, where: ComposerButtonProps["where"], connected: boolean) {
 		const host = useHost();
 		const shown = usePaneShown();
-		const active = useSyncExternalStore(visibility, visible, () => false);
 		const { session, conversation } = where;
 		const { overlap } = useAction();
 		useLayoutEffect(() => {
-			if (!send || !connected || !shown || !active || !host.usableRegistry(Attachment)) return;
+			// Voice can keep sending in a background document. A retained, hidden chat pane is not the sender.
+			if (!send || !connected || !shown || !host.usableRegistry(Attachment)) return;
 			const endpoint: Endpoint = {};
 			latest = undefined;
 			endpoints.add(endpoint);
@@ -75,12 +69,10 @@ export function installOrigin(self: FacetSelf, player: Player, panel: AccessPane
 				latest = undefined;
 			};
 			window.addEventListener("pagehide", cancel, { signal: stop.signal });
-			document.addEventListener("visibilitychange", cancel, { signal: stop.signal });
 			const live = () =>
 				endpoints.size === 1 &&
 				endpoints.has(endpoint) &&
 				!stop.signal.aborted &&
-				visible() &&
 				host.usableRegistry(PageConnection)?.value === "connected";
 			const grant = () => {
 				const view = panel.read();
@@ -119,6 +111,6 @@ export function installOrigin(self: FacetSelf, player: Player, panel: AccessPane
 				cancel();
 				endpoints.delete(endpoint);
 			};
-		}, [connected, active, shown, host, session, conversation, person, overlap, player, panel]);
+		}, [connected, shown, host, session, conversation, person, overlap, player, panel]);
 	};
 }

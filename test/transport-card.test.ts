@@ -194,3 +194,31 @@ test("expiry on either clock prevents a late delivery", (t) => {
 	assert(!steady.apply("pause"));
 	assert.equal(out.state.phase, "playing");
 });
+
+test("lifecycle checkpoints neither start a cue nor replay a fresh command", () => {
+	const { player, out } = setup();
+	const person = "owner" as PersonId;
+	const page = crypto.randomUUID();
+	const device = { attachment: crypto.randomUUID(), valid: () => true };
+	const capture = () => stamp(player, person, session, page, device, () => undefined);
+	player.lifecycle();
+	assert(!capture());
+	player.play();
+	player.pause();
+	const pending = capture();
+	assert(pending);
+	player.lifecycle();
+	assert.equal(out.state.phase, "paused");
+	assert(pending.apply("resume"));
+	const before = out.commands.length;
+	player.lifecycle();
+	assert(!pending.apply("resume"));
+	assert.equal(out.commands.length, before);
+	const stale = capture();
+	assert(stale);
+	player.transport(false);
+	player.lifecycle();
+	player.transport(true);
+	assert(!stale.apply("pause"));
+	assert.equal(out.state.phase, "playing");
+});
