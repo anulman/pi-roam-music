@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
 import { MyPreferences } from "@earendil-works/pi-roam/v1/preferences";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
+import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	callAnswer,
@@ -18,7 +19,7 @@ import {
 import { remembered } from "../plugin.ts";
 import { untrustedAudio } from "../test/untrusted-audio.mjs";
 import { browserReply, Grant } from "./access.ts";
-import { AccessOffer, AccessSender, MusicPermissions, MusicReceiver, MusicSender } from "./contract.ts";
+import { AccessOffer, AccessSender, LocalControls, MusicPermissions, MusicReceiver, MusicSender } from "./contract.ts";
 import { Jukebox } from "./jukebox.ts";
 import { channels } from "./queue.ts";
 import { pairingSlot } from "./slot.ts";
@@ -663,3 +664,82 @@ test("taking a control is not acceptance; receipts are one-use and scoped to the
 	assert.equal(player.reply(id, true), false);
 	assert.equal(await unconfirmed, null);
 });
+
+test(
+	"local transport requires a signed-in page, one exact claim and no private grant",
+	{ timeout: 60000 },
+	async (t) => {
+		const server = await testServer({ plugins }, ctx);
+		t.after(() => server.close(ctx));
+		const user = await owner(server, ctx);
+		const session = await sessionFor(server, user);
+		const worker = await server.client({ kind: "worker", session }, ctx);
+		const params = { session, conversation: "1", tab: crypto.randomUUID() };
+		const { person: author } = user;
+		const issue = () =>
+			server.host.root(
+				async (c) =>
+					(await c.get(SignIns, {})).issue(
+						{
+							person: author,
+							name: user.name,
+							provider: "test",
+							subject: author,
+							label: "synthetic",
+							kind: "browser",
+						},
+						c,
+					),
+				ctx,
+			);
+		const pageFor = ({ signIn }) => ({ root: (fn) => server.host.root(fn, ctx, { principal: { ...user, signIn } }) });
+		const browser = pageFor(await issue()),
+			sibling = pageFor(await issue());
+		const request = (cmd = "resume", conversation = "1") =>
+			worker.root(async (c) => (await c.get(MusicSender, { conversation })).control({ author, cmd }, c), ctx);
+		await assert.rejects(worker.root((c) => c.get(LocalControls, params), ctx));
+		const offline = await request();
+		await browser.root(async (c) => {
+			const page = await c.get(LocalControls, params);
+			assert.equal(await page.arm({}, c), true);
+			const claim = ({ card: id }, cmd = "resume") => page.claim({ id, cmd }, c);
+			assert.equal(await claim(offline), false);
+			assert.equal(await claim(await request("resume", "2")), false);
+			const older = await request(),
+				latest = await request("play");
+			assert.equal(await claim(older), false);
+			assert.equal(await claim(latest, "next"), false);
+			await sibling.root(async (s) => {
+				const other = await s.get(LocalControls, params);
+				assert.equal(await other.claim({ id: latest.card, cmd: "resume" }, s), false);
+			}, ctx);
+			assert.equal(await claim(latest), true);
+			assert.equal(await claim(latest), false);
+			const stale = await request("pause");
+			await sibling.root(async (s) => {
+				const second = await s.get(LocalControls, { ...params, tab: crypto.randomUUID() });
+				assert.equal(await second.arm({}, s), true);
+				assert.equal(await claim(stale, "pause"), false);
+				const disputed = await request();
+				assert.equal(await claim(disputed), false);
+				assert.equal(await second.claim({ id: disputed.card, cmd: "resume" }, s), false);
+			}, ctx);
+			await worker.root(async (w) => {
+				const sender = await w.get(MusicSender, { conversation: "1" });
+				assert.equal(await sender.dispatch({ cmd: "play", query: "synthetic" }, w), false);
+				assert.deepEqual(await sender.request(find, w), { error: "not_shared" });
+			}, ctx);
+			const pending = await request();
+			const receiver = await c.get(MusicReceiver, params);
+			assert.equal(await receiver.enable({}, c), true);
+			assert.equal(await claim(pending), false);
+			const sent = request();
+			for (let i = 0; i < 100 && !receiver.pending.value; i++) await new Promise((r) => setTimeout(r, 10));
+			const id = receiver.pending.value;
+			assert.deepEqual(await receiver.take({ id }, c), { cmd: "resume" });
+			assert.equal(await receiver.reply({ id, value: false }, c), true);
+			assert.equal(await sent, false);
+			assert.equal(page.offer.value, null);
+		}, ctx);
+	},
+);

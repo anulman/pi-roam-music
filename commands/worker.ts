@@ -8,6 +8,7 @@ import {
 	AccessRequest,
 	AccessSender,
 	Control,
+	LOCAL_TOOL,
 	MusicSender,
 	Queue,
 	QueueResult,
@@ -84,10 +85,10 @@ export default defineFacet((host) => {
 				};
 			},
 		});
-		const tool = defineTool({
-			name: "speech_music",
+		const tool = defineTool<typeof Control, Record<string, string>>({
+			name: LOCAL_TOOL,
 			description:
-				"Only on the person’s explicit request: control their opted-in music player in this conversation. Talk is an explicit stop for conversation, including while loading. Never send talk, pause, resume or play just because a participant speaks. A unique play query replaces the queue. Next and previous stay paused while paused. No library metadata is returned. Stay silent on success. Report errors only. Never retry automatically.",
+				"Only on the person’s explicit request: control the player opted into this conversation. Without that permission, existing playback controls require a one-time tap here. Talk is an explicit stop for conversation, including while loading. Never send talk, pause, resume or play just because a participant speaks. A play query requires library access and a unique match replaces the queue. Never add a query to resume. Next and previous stay paused while paused. No library metadata is returned. Stay silent on success. Report errors only. Never retry automatically.",
 			parameters: Control,
 			direct: true,
 			callers: ["model"],
@@ -95,14 +96,30 @@ export default defineFacet((host) => {
 			replay: "unsafe",
 			execute: async (command, api, context) => {
 				const conversation = conversationKey(api.conversationId);
-				const accepted = await chord(
-					async (ctx) => (await ctx.get(MusicSender, { conversation })).dispatch(command, ctx),
-					context,
-				);
+				const author =
+					command.query === undefined
+						? await api.commit((tx) => requester(tx, api.conversationId), context)
+						: undefined;
+				const accepted = await chord(async (ctx) => {
+					const sender = await ctx.get(MusicSender, { conversation });
+					return author ? sender.control({ cmd: command.cmd, author }, ctx) : sender.dispatch(command, ctx);
+				}, context);
+				if (accepted && typeof accepted === "object")
+					return {
+						output: [
+							{
+								type: "text",
+								text: "No action taken. Use the one-time control here if available, or the player on the listening device. Do not retry.",
+							},
+						],
+						details: { card: accepted.card },
+					};
 				const result =
 					accepted === null
 						? "No response from the player. The command may have run."
-						: "Command not accepted. Check the player and chat access.";
+						: command.query === undefined
+							? "Command not accepted. Use the player on the listening device."
+							: "Command not accepted. Check library access and the requested title.";
 				const hint =
 					command.cmd === "pause" ? " For a session jukebox, use Pause here on the listening device." : "";
 				const text = accepted

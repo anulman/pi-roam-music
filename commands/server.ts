@@ -28,6 +28,7 @@ import { Grant } from "./access.ts";
 import { libraryId } from "./consent.ts";
 import { AccessOffer, AccessSender, MusicPermissions, MusicReceiver, MusicSender, type Saved } from "./contract.ts";
 import { serveJukebox } from "./jukebox-server.ts";
+import { localControls } from "./local-controls.ts";
 import { offers } from "./offers.ts";
 import { channels, personal } from "./queue.ts";
 import { SessionStore } from "./session-store.ts";
@@ -138,6 +139,7 @@ export default defineFacet((host, self) => {
 		},
 	);
 	const players = channels();
+	const local = localControls(host);
 	let ledger: Ledger | undefined;
 	const jukebox = serveJukebox(host, self, () => {
 		if (!ledger) throw new Error("Jukebox policy unavailable");
@@ -263,6 +265,7 @@ export default defineFacet((host, self) => {
 				if (record && !current?.()) return false;
 				saved = record;
 				receiver = players.connect(destination, allowed, (id) => pending.set(id), new Grant());
+				if (receiver) local.clear(session, conversation, person);
 				if (receiver && saved) ledger?.active.set(digest(saved.id), revoke);
 				return !!receiver;
 			}
@@ -290,8 +293,15 @@ export default defineFacet((host, self) => {
 		({ conversation }, _principal, { session }) => ({
 			request: (command, ctx) => players.request(key(session, conversation), command, ctx.abortSignal),
 			dispatch: (command, ctx) => players.dispatch(key(session, conversation), command, ctx.abortSignal),
+			control: async ({ cmd, author }, ctx) => {
+				const chat = key(session, conversation);
+				if (ctx.abortSignal?.aborted) return false;
+				if (players.has(chat)) return players.dispatch(chat, { cmd }, ctx.abortSignal);
+				return local.request(session, conversation, author, cmd === "play" ? "resume" : cmd);
+			},
 		}),
 		{
+			accepts: { 2: {} },
 			admit: (_params, who) =>
 				constant(who.kind === "worker" ? allow({ session: who.session }) : deny("Session workers only")),
 		},
