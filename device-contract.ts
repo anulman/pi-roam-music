@@ -28,6 +28,7 @@ export type DeviceSnapshot = {
 	route: "none" | "direct" | "shared";
 	canPick: boolean;
 	canSelectOutput: boolean;
+	outputBlocked?: boolean;
 	canSelectInput: boolean;
 	canStartVoice: boolean;
 	canPlay: boolean;

@@ -17,6 +17,10 @@ const messages: Record<DeviceStatus, string> = {
 
 function describe(s: DeviceSnapshot, count: number) {
 	if (s.status === "loading") return "Checking outputs…";
+	if (s.outputBlocked)
+		return s.canSelectOutput
+			? "Choose a speaker, then start playback again."
+			: "If speaker selection stays unavailable, check system output and reload.";
 	if (s.status === "denied" || s.status === "unsupported" || s.status === "stale") return messages[s.status];
 	if (s.status === "hidden" && !count) return messages.hidden;
 	if (!count) return "No speakers listed. You can still use the system output.";

@@ -642,6 +642,8 @@ export class Player {
 	}
 	get error() {
 		if (this.library && !this.hasOutput) return audioRequired;
+		if (this.phase !== "loading" && this.devices()?.snapshot().outputBlocked)
+			return "Choose a speaker in Audio output, then start playback again. If unavailable, check system output and reload.";
 		if (this.#message) return this.#message;
 		if (this.waitingForOutput) return "Playback suspended by the system.";
 		if (this.phase === "error") {
