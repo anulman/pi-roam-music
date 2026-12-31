@@ -140,3 +140,30 @@ for (const outcome of ["approve", "hidden", "hide-return", "pagehide", "reject"]
 		assert.equal(getEventListeners(page, "pagehide").length, 0);
 		assert.equal(getEventListeners(doc, "visibilitychange").length, 0);
 	});
+
+test("a stalled claim clears the pending card and a late approval never plays", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const { player, out, cue } = setup();
+	player.play();
+	player.pause();
+	const key = cue()!;
+	const page = new EventTarget();
+	const doc = Object.assign(new EventTarget(), { visibilityState: "visible" as const });
+	let settle!: (yes: boolean) => void;
+	const grant = new Promise<boolean>((ok) => {
+		settle = ok;
+	});
+	const pending = visibleTap(
+		page,
+		doc,
+		() => grant,
+		() => (player.localAction("owner", session, key, "resume") ? "accepted" : "refused"),
+	);
+	t.mock.timers.tick(4000);
+	assert.equal(await pending, undefined);
+	assert.equal(getEventListeners(page, "pagehide").length, 0);
+	assert.equal(getEventListeners(doc, "visibilitychange").length, 0);
+	settle(true);
+	await grant;
+	assert.equal(out.snapshot().phase, "paused");
+});
