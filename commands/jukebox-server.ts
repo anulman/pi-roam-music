@@ -1,36 +1,35 @@
 import {
 	type AdmitSelf,
 	allow,
-	bool,
-	CallerKey,
 	callerKeyOf,
 	constant,
 	deny,
 	type FacetHost,
 	type FacetSelf,
 	forbidden,
-	obj,
 	type PersonId,
 	type PiRoamPrincipal,
-	SessionId,
-	str,
+	type SessionId,
 } from "@earendil-works/pi-roam/v1";
-import { callerKey, Gives, SessionAccess } from "@earendil-works/pi-roam/v1/server";
+import { callerKey, Gives, ServerRuntime, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 
-import { music } from "../plugin.ts";
-import { isPolicy, Jukebox, JukeDecision, type JukeProposal, JukeRequest, type SavedQueue } from "./jukebox.ts";
+import {
+	type Demand,
+	isPolicy,
+	Jukebox,
+	JukeDecision,
+	type JukeProposal,
+	JukeRequest,
+	type SavedQueue,
+} from "./jukebox.ts";
 import { connect, Route } from "./session-output.ts";
 import { SessionQueue } from "./session-queue.ts";
 import type { SessionStore } from "./session-store.ts";
 import type { Sessions } from "./transport.ts";
 
 const now = () => Math.floor(performance.now());
-const Membership = music.local("jukebox-membership", {
-	version: 1,
-	params: { session: SessionId, caller: CallerKey },
-	members: { rights: obj({ read: bool(), admin: bool(), participant: bool(), guard: str(), authority: str() }) },
-});
 
+import { Membership, serveShares } from "./share-server.ts";
 export class Room {
 	readonly queue: SessionQueue;
 	readonly listeners = new Set<() => void>();
@@ -41,6 +40,7 @@ export class Room {
 	checkpoint?: ReturnType<typeof setInterval>;
 	seekTimer?: ReturnType<typeof setTimeout>;
 	nextSeekSave = 0;
+	reconcile?: () => void;
 	closed = false;
 	failed = false;
 	constructor(id: string, audio: Sessions, store: SessionStore, allow: boolean) {
@@ -96,12 +96,14 @@ export class Room {
 	close(save: boolean) {
 		if (save) this.persist(true);
 		this.closed = true;
+		this.reconcile?.();
 		this.cancelSeek();
 		clearInterval(this.checkpoint);
 		clearTimeout(this.timer);
 		this.queue.audio.dispose();
 	}
 	notify() {
+		this.reconcile?.();
 		const saved = this.persist() !== false;
 		clearTimeout(this.timer);
 		for (const update of this.listeners) update();
@@ -142,7 +144,9 @@ export function serveJukebox(
 		viewers(id: string, allow?: boolean): boolean;
 	},
 ) {
+	const shares = serveShares(host, self);
 	const rooms = new Map<SessionId, Room>();
+	const media = new Map<SessionId, ReturnType<typeof shares>>();
 	const offers = new Map<string, Offer>();
 	const close = () => {
 		for (const id of rooms.keys()) retire(id, true);
@@ -157,6 +161,7 @@ export function serveJukebox(
 			const db = ledger();
 			box = new Room(session, audio, db.sessions, db.viewers(session));
 			rooms.set(session, box);
+			media.set(session, shares(session, box));
 		}
 		return box;
 	}
@@ -167,6 +172,7 @@ export function serveJukebox(
 		expire(session);
 		rooms.get(session)?.close(save);
 		rooms.delete(session);
+		media.delete(session);
 	};
 	host.serve(
 		Membership,
@@ -210,11 +216,15 @@ export function serveJukebox(
 	}
 	host.serve(
 		Jukebox,
-		({ session }, who, _, live) => {
+		({ session, tab }, who, _, live) => {
 			const box = room(session),
 				queue = box.queue;
 			const rights = live.get(Membership, { session, caller: callerKey(who) }).rights;
 			const page = queue.audio.open();
+			const runtime = live.registry(ServerRuntime);
+			const sharing = media.get(session)!;
+			const requests = live.writable<Demand[]>([]);
+			if (who.kind !== "person") throw forbidden("Session members only");
 			const pulse = live.writable(0);
 
 			live.open(
@@ -238,7 +248,15 @@ export function serveJukebox(
 				return { guard: r.guard, admin: r.admin, manage: r.read && (r.participant || queue.allowViewers) };
 			};
 			return {
-				view: live.derive([pulse, rights], () => queue.view(page, current())),
+				demand: live.derive([requests], ([pages]) => pages),
+				view: live.derive([pulse, rights], () => ({ ...queue.view(page, current()), ...sharing.info(who.person) })),
+				share: async (input, ctx) =>
+					current().manage
+						? sharing.share(input, ctx, runtime.value, tab, (pages) => requests.set(pages))
+						: "denied",
+				unshare: async ({ id }, ctx) => rights.value.read && sharing.unshare(id, ctx.principal, rights.value.admin),
+				transfer: async (request, ctx) =>
+					rights.value.read ? sharing.transfer(request, ctx.principal, rights.value.guard, ctx.incarnation) : "",
 				time: async () => now(),
 				act: async (command) => rights.value.read && box.run((t) => queue.act(page, command, t, current())),
 			};

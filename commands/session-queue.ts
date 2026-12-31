@@ -38,6 +38,9 @@ export class SessionQueue {
 		if (!audio) throw new Error("Session audio unavailable");
 		this.audio = audio;
 	}
+	contains({ key, insertedAt }: Pick<SharedTrack, "key" | "insertedAt">) {
+		return this.#queue.some((t) => t.key === key && t.insertedAt === insertedAt);
+	}
 	snapshot(now: number) {
 		const clock = this.audio.snapshot(now);
 		if (clock) return { pos: clock.pos, playing: clock.playing, queue: this.#queue, index: this.#index };
