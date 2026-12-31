@@ -34,6 +34,8 @@ export interface ServerTrack extends Labels {
 export type Track = ServerTrack | (Labels & { file: RangeFile; load?: never });
 
 export interface Library {
+	named?: string;
+	guard?: string;
 	remembered?: boolean;
 	ranges?: boolean;
 	name: string;
