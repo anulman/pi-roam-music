@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, until } from "@earendil-works/pi-roam/v1";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
@@ -11,7 +11,9 @@ import {
 	TEST_MODEL_PROVIDER,
 	testModelProvider,
 	thingsStore,
+	within,
 } from "@earendil-works/pi-roam/v1/testing";
+import { AccessOffer } from "../commands/contract.ts";
 import { untrustedAudio } from "./untrusted-audio.mjs";
 
 test("Music sources, chat consent and player in Roam", { timeout: 180000 }, async () => {
@@ -178,7 +180,16 @@ test("Music sources, chat consent and player in Roam", { timeout: 180000 }, asyn
 			await b.click("#music-test");
 			await b.evaluate(`document.getElementById('music-test')?.removeAttribute('id')`);
 		};
-		const request = async (requestId) => {
+		const offers = server.host.references(AccessOffer);
+		const request = async (requestId, previous = new Set()) => {
+			await until(
+				offers,
+				(refs) => {
+					const here = refs.filter((ref) => ref.params.session === session && ref.params.conversation === "1");
+					return here.length === 1 && here[0].principal?.person === by.person && !previous.has(here[0].params.tab);
+				},
+				within("one live library card receiver in this chat", context),
+			);
 			await server.host.root(
 				async (c) =>
 					(await c.get(SessionControl, { session })).send(
@@ -236,9 +247,10 @@ test("Music sources, chat consent and player in Roam", { timeout: 180000 }, asyn
 		);
 		await wait(`window.restored===2&&window.listed===2&&document.querySelector('[data-music="player"]')`);
 		assert.equal(await b.evaluate("window.sound"), 0);
+		const previous = new Set(offers.value.map((ref) => ref.params.tab));
 		await page.open(chat);
 		await wait(`document.querySelector('[data-music-toggle]')`);
-		await request("remember");
+		await request("remember", previous);
 		const rememberBox = "[data-music-access] input[type=checkbox]";
 		await wait(`document.querySelector('${rememberBox}')`);
 		assert.equal(await b.evaluate(`document.querySelector('${rememberBox}').checked`), false);
