@@ -4,7 +4,7 @@ import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { type JukeView, sharePage } from "../commands/jukebox.ts";
 import type { Driver, Listener } from "../driver-contract.ts";
 import { Player } from "../player.ts";
-import { relayTrack, sendPage, transfer } from "../relay.ts";
+import { relayTrack, Sender, sendPage, transfer } from "../relay.ts";
 import { Output } from "./fixture.ts";
 
 const id = crypto.randomUUID(),
@@ -212,7 +212,7 @@ test("only the requested aligned tail is sliced and sent, with a private single-
 		assert.equal(init.mode, "same-origin");
 		assert.equal(init.cache, "no-store");
 		assert.equal(init.method, "PUT");
-		assert.equal((init.body as Blob).size, 42);
+		assert.equal((init.body as ArrayBuffer).byteLength, 42);
 		assert.equal(new Headers(init.headers).get("Authorization"), "Bearer synthetic");
 		return new Response(null, { status: 204 });
 	});
@@ -254,4 +254,59 @@ test("read exact unaligned range, deny wrong status, identity, short, long or en
 	assert.equal((await file.read(start, count, fresh())).length, count);
 	for (mode of ["long", "short", "full", "wrong", "etag", "compressed"])
 		await assert.rejects(file.read(start, count, fresh()));
+});
+
+for (const mode of ["lost", "short", "cancel", "obsolete", "replace", "network", "revoke"] as const)
+	test(`publisher retires only on current local file loss: ${mode}`, async () => {
+		const data = Promise.withResolvers<ArrayBuffer>();
+		const file = { size: 42, slice: () => ({ arrayBuffer: () => data.promise }) } as unknown as File;
+		const grant = new AbortController();
+		const sender = new Sender(file, grant.signal);
+		const demand = { id, start: 0, count: 42, request: crypto.randomUUID() };
+		const results: boolean[] = [];
+		let calls = 0;
+		const supply = async () => {
+			calls++;
+			throw Error("Network unavailable");
+		};
+		const serve = (pages: (typeof demand)[]) => sender.serve(id, pages, supply, (lost) => results.push(lost));
+		serve([demand]);
+		serve([demand]);
+		if (mode === "cancel" || mode === "obsolete") serve([]);
+		if (mode === "replace") sender.close();
+		if (mode === "revoke") grant.abort();
+		if (mode === "network" || mode === "obsolete") data.resolve(new ArrayBuffer(42));
+		else if (mode === "short") data.resolve(new ArrayBuffer(41));
+		else data.reject(Error("File no longer available"));
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.deepEqual(results, mode === "network" ? [false] : mode === "lost" || mode === "short" ? [true] : []);
+		assert.equal(calls, mode === "network" ? 1 : 0);
+	});
+
+test("obsolete local reads count against the four-page bound until settled", async () => {
+	const reads: ReturnType<typeof Promise.withResolvers<ArrayBuffer>>[] = [];
+	const file = {
+		size: 42,
+		slice: () => ({
+			arrayBuffer: () => {
+				const next = Promise.withResolvers<ArrayBuffer>();
+				reads.push(next);
+				return next.promise;
+			},
+		}),
+	} as unknown as File;
+	const sender = new Sender(file, fresh());
+	for (let i = 0; i < 15; i++)
+		sender.serve(
+			id,
+			[{ id, start: 0, count: 42, request: crypto.randomUUID() }],
+			async () => assert.fail(),
+			() => assert.fail(),
+		);
+	assert.equal(reads.length, 4);
+	for (const task of reads) task.reject();
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(reads.length, 5);
+	sender.close();
+	reads[4].reject();
 });

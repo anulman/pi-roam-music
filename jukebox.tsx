@@ -409,7 +409,7 @@ function QueuePanel({
 					{view.joined > 0 && controls}
 					{!here && issue && <small>{issue}</small>}
 					<Sharing
-						key={`${row.key}:${row.insertedAt}:${paired?.id}`}
+						key={`${session}:${row.key}:${row.insertedAt}:${paired?.id}:${view.guard}:${view.shareNonce}:${view.revision}`}
 						player={player}
 						session={session}
 						person={person}

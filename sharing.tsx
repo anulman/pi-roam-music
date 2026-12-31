@@ -7,7 +7,7 @@ import { selectedFiles } from "./local.ts";
 import styles from "./player.module.css";
 import type { Player } from "./player.ts";
 import type { Track } from "./provider.ts";
-import { offered, sendPage } from "./relay.ts";
+import { offered, Sender } from "./relay.ts";
 
 type Box = NonNullable<ReturnType<typeof useRoom>["box"]>;
 type Props = {
@@ -28,7 +28,7 @@ export type Publication = {
 	person: string;
 	grant: AbortSignal;
 	id?: string;
-	active: Map<string, AbortController>;
+	sender: Sender;
 };
 
 function current(player: Player, p: Publication) {
@@ -44,7 +44,7 @@ function current(player: Player, p: Publication) {
 function retire(player: Player, p: Publication) {
 	if (player.publications.get(p.session) !== p) return;
 	player.publications.delete(p.session);
-	for (const job of p.active.values()) job.abort();
+	p.sender.close();
 	player.queueViewChanged();
 }
 export function Publisher({ player, publication: p }: { player: Player; publication: Publication }) {
@@ -63,31 +63,26 @@ export function Publisher({ player, publication: p }: { player: Player; publicat
 		if (!id || !held || !box) return;
 		const { view, demand } = held.data;
 		if (view.share?.id !== id || !view.share.mine) return retire(player, p);
-		for (const [key, controller] of p.active) {
-			if (!demand.some((page) => page.request === key)) {
-				controller.abort();
-				p.active.delete(key);
-			}
-		}
-		for (const page of demand) {
-			if (page.id !== id || p.active.has(page.request)) continue;
-			const controller = new AbortController();
-			p.active.set(page.request, controller);
-			void sendPage(
-				p.file,
-				page,
-				async (request) => {
-					const result = await overlap((ctx) => box.transfer(request, ctx));
-					return result.kind === "done" && current(player, p) ? result.value : "";
-				},
-				AbortSignal.any([controller.signal, p.grant]),
-			).catch(() => {
-				if (!controller.signal.aborted && player.publications.get(p.session) === p) {
-					player.pairs(p.session).shareMessage = "Could not send a page. Keep this file and page open.";
+		p.sender.serve(
+			id,
+			demand,
+			async (request) => {
+				const result = await overlap((ctx) => box.transfer(request, ctx));
+				return result.kind === "done" && current(player, p) ? result.value : "";
+			},
+			(lost) => {
+				if (player.publications.get(p.session) !== p) return;
+				const pairs = player.pairs(p.session);
+				if (lost) {
+					pairs.shareMessage = "Sharing stopped. Select the local file again.";
+					retire(player, p);
+					void overlap((ctx) => box.unshare({ id }, ctx));
+				} else {
+					pairs.shareMessage = "Could not send a page. Keep this file and page open.";
 					player.queueViewChanged();
 				}
-			});
-		}
+			},
+		);
 	});
 	return null;
 }
@@ -111,7 +106,16 @@ export function Sharing({ player, session, person, view, box, track, remote }: P
 		setConfirm(undefined);
 		const grant = player.pairedWith(person);
 		if (!grant || !track || track.type !== "flac" || player.publications.has(session)) return;
-		const p: Publication = { session, tab: pairs.tab, person, grant, file, track, row, active: new Map() };
+		const p: Publication = {
+			session,
+			tab: pairs.tab,
+			person,
+			grant,
+			file,
+			track,
+			row,
+			sender: new Sender(file, grant),
+		};
 		if (!current(player, p)) return;
 		player.publications.set(session, p);
 		message("");
@@ -159,7 +163,7 @@ export function Sharing({ player, session, person, view, box, track, remote }: P
 					<button
 						type="button"
 						onClick={async (e) => {
-							if (!e.nativeEvent.isTrusted || !player.pairedWith(person)) return;
+							if (!e.nativeEvent.isTrusted) return;
 							const p = player.publications.get(session);
 							if (p?.id === share.id) retire(player, p);
 							const result = await overlap((ctx) => box.unshare({ id: share.id }, ctx));

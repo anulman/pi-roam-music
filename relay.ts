@@ -11,7 +11,7 @@ export async function transfer(
 	start: number,
 	count: number,
 	signal: AbortSignal,
-	body?: Blob,
+	body?: Blob | ArrayBuffer,
 	request?: string,
 ) {
 	signal.throwIfAborted();
@@ -108,6 +108,64 @@ export async function sendPage(file: File, page: Demand, ticket: Ticket, signal:
 		count <= 0
 	)
 		throw Error("Invalid page");
-	const response = await transfer(ticket, id, start, count, signal, file.slice(start, start + count), request);
+	let bytes: ArrayBuffer;
+	try {
+		bytes = await file.slice(start, start + count).arrayBuffer();
+		if (bytes.byteLength !== count) throw Error("Short read");
+	} catch {
+		signal.throwIfAborted();
+		throw new FileLost();
+	}
+	const response = await transfer(ticket, id, start, count, signal, bytes, request);
 	if (!response.ok) throw Error("Page unavailable");
+}
+
+class FileLost extends Error {}
+
+export class Sender {
+	readonly #file: File;
+	readonly #grant: AbortSignal;
+	readonly #jobs = new Map<string, AbortController>();
+	#running = 0;
+	#resume?: () => void;
+	constructor(file: File, grant: AbortSignal) {
+		this.#file = file;
+		this.#grant = grant;
+	}
+	close() {
+		this.#resume = undefined;
+		for (const job of this.#jobs.values()) job.abort();
+		this.#jobs.clear();
+	}
+	serve(id: string, demand: readonly Demand[], ticket: Ticket, failed: (lost: boolean) => void) {
+		for (const [key, job] of this.#jobs) {
+			if (!demand.some((page) => page.request === key && page.id === id)) {
+				job.abort();
+				this.#jobs.delete(key);
+			}
+		}
+		this.#resume = () => {
+			if (this.#grant.aborted) return;
+			for (const page of demand) {
+				if (this.#running >= 4) break;
+				if (page.id !== id || this.#jobs.has(page.request)) continue;
+				const controller = new AbortController();
+				this.#jobs.set(page.request, controller);
+				const signal = AbortSignal.any([controller.signal, this.#grant]);
+				this.#running++;
+				void sendPage(this.#file, page, ticket, signal)
+					.catch((error) => {
+						if (signal.aborted) return;
+						const lost = error instanceof FileLost;
+						if (lost) this.close();
+						failed(lost);
+					})
+					.finally(() => {
+						this.#running--;
+						this.#resume?.();
+					});
+			}
+		};
+		this.#resume();
+	}
 }
