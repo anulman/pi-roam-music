@@ -106,7 +106,7 @@ export class Player {
 					this.listener.output.interrupt();
 				else this.leave(this.listener);
 			}
-			if (this.library?.remembered && (this.#window || this.listener)) {
+			if (this.library?.remembered && (this.track || this.listener)) {
 				if (this.#guard) this.#checking ??= this.#guard;
 				else this.#reset();
 			}
@@ -126,6 +126,7 @@ export class Player {
 	checked(epoch: number, ok: boolean) {
 		if (epoch !== this.#epoch || !this.#checking) return;
 		this.#checking = undefined;
+		if (this.#binding) this.#binding.unverified = !ok;
 		if (!ok) this.#reset();
 		this.#revalidate();
 	}
@@ -140,7 +141,7 @@ export class Player {
 		}
 	}
 	#restore?: { person: string; signal: AbortSignal };
-	#binding?: { person: string; driver: Driver; sessionAudio?: boolean };
+	#binding?: { person: string; driver: Driver; sessionAudio?: boolean; unverified?: boolean };
 
 	#window?: WindowedQueue;
 	#token = 0;
@@ -534,7 +535,6 @@ export class Player {
 		this.#notify();
 		return end;
 	}
-	#played?: string;
 	#lastPhase?: Snapshot["phase"];
 	#change = () => {
 		this.#releaseSessionAudio();
@@ -567,11 +567,7 @@ export class Player {
 					this.#token++;
 					this.#driver?.dispatch({ type: "queue", selection: window.selection() });
 				}
-				if (moved) this.#played = undefined;
-				if (snapshot.phase === "playing") {
-					this.#talk = false;
-					this.#played = snapshot.id;
-				}
+				if (snapshot.phase === "playing") this.#talk = false;
 				const prior = this.#seconds;
 				this.#seconds = snapshot.phase === "ended" ? 0 : snapshot.position;
 				const transition = this.#lastPhase !== snapshot.phase;
@@ -695,7 +691,6 @@ export class Player {
 		const window = this.#window;
 		this.#window = undefined;
 		this.#lastPhase = undefined;
-		this.#played = undefined;
 		const shared = this.#shared;
 		this.#shared = undefined;
 		const listener = this.listener;
@@ -813,6 +808,7 @@ export class Player {
 	disconnect = () => {
 		this.checkpoint();
 		this.#journal = undefined;
+		if (this.#binding) this.#binding.unverified = false;
 		this.queueWarning = false;
 		this.queueMessage = "";
 		this.#seconds = 0;
@@ -861,21 +857,22 @@ export class Player {
 		return !!(this.track || this.listener || this.candidate);
 	}
 	localCue(person: string, session: SessionId) {
-		const state = this.#active;
 		if (
 			!this.belongsTo(person) ||
 			this.#binding?.person !== person ||
 			this.#binding.driver.signal.aborted ||
+			this.#binding.unverified ||
 			!this.available ||
 			this.listener ||
 			this.#switch ||
 			this.refreshing ||
-			!this.track ||
-			!state?.id ||
-			this.#played !== state.id ||
-			(state.phase !== "playing" && state.phase !== "paused")
+			!this.track
 		)
 			return;
+		const state = this.#binding.driver.snapshot();
+		if (this.#window) {
+			if (state.id !== this.#window.id || (state.phase !== "playing" && state.phase !== "paused")) return;
+		} else if (state.id || state.phase !== "idle" || this.phase !== "paused") return;
 		return JSON.stringify([
 			session,
 			this.#epoch,
@@ -883,6 +880,7 @@ export class Player {
 			this.#generation,
 			this.#token,
 			state.id,
+			this.queue.current,
 			this.queue.revision,
 			this.phase,
 			this.#agent,

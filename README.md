@@ -29,7 +29,7 @@ Developers who need a different player can [pair a custom driver in a private bu
 
 Open the music note to check available speakers. This does not start playback or request microphone access. **Audio output** shows a speaker name only when the current renderer confirms a named destination. **System default** means the player has no verified name. It cannot tell you whether the system is using headphones. During playback, expand the row to choose a supported speaker or tap **Open system picker** where available. If your browser exposes neither, use the system’s audio controls. If restoring a previous speaker failed, select a speaker again and then press Play. Choosing a speaker never restarts playback.
 
-Use **Play** on the player to start a new queue. A chat request without a title can only resume a previously played selection; see [Ask the agent](#ask-the-agent).
+Use **Play** on the player to start a new queue. A chat request without a title can resume the current selection, including a restored one; see [Ask the agent](#ask-the-agent).
 
 ## Try it
 
@@ -138,9 +138,9 @@ Pi keeps up to eight 256 KiB pages in memory per share, even for small files. It
 
 ### Control existing playback
 
-Ask by text, prompt template or Voice to pause, pause to talk, or resume a private track already played on this page. Play without a title means resume, never start a saved queue. **No library grant or second tap is required for those actions.** The agent interprets your message and may misunderstand it. This is not speaker verification. Disconnect in Devices to disable these requests. The music note and system controls still work.
+Ask by text, prompt template or Voice to pause, pause to talk, or resume the selected private track. **Play** without a title and **Resume** use the exact selection, even a paused track restored after reload. No prior play, library grant or second tap is required. Reloading alone never starts music. If nothing is selected, these commands never pick the first track. The agent interprets your message and may misunderstand it. This is not speaker verification. Disconnect in Devices to disable these requests. The music note and system controls still work.
 
-Keep one chat composer open on the listening page. Voice can still control that page when you switch apps or lock the screen, provided the browser, Voice and the audio route stay active. A chat pane hidden inside Pi is not eligible. Returning to Pi does not repeat a command or start a queue.
+Keep one chat composer open on the listening page. Voice can still control that page when you switch apps or lock the screen, provided the browser, Voice and the audio route stay active. A chat pane hidden inside Pi is not eligible. Returning to Pi does not repeat a command.
 
 The page’s private player spans chats. A request requires a fresh signed-in message, Send access, the same Devices attachment and the unchanged player in that exact document. It expires after 15 seconds. Seeking, another message, a slow answer or a suspended browser can leave the command unconfirmed. Devices renews its connection every 20 seconds; a 75-second lapse expires it. If unsure, bring Pi to the foreground and check playback and Devices before asking again. A delivered command cannot be recalled by Stop and can take effect even if confirmation never arrives.
 

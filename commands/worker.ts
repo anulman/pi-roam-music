@@ -224,7 +224,7 @@ export default defineFacet((host, facet) => {
 		const tool = defineTool<typeof Control, Record<string, string>>({
 			name: LOCAL_TOOL,
 			description:
-				"Only on explicit request. For existing private playback call once alone as the first tool: pause, talk (pause for conversation), resume or play without query (resume only). Only on the sending page. Next and previous also require library permission there. Never infer from someone speaking. Only a new selection uses play with query: requires library permission, targets the granted player and replaces the queue on a unique match. Never use a query or queue edit to resume. Stay silent on acceptance. Never retry or try an alternative.",
+				"Only on explicit request. For private controls call once alone as the first tool: pause, talk (pause for conversation), resume or play without query. Resume and untitled Play use the exact selection on the sending page, including a restored paused track. No prior play or library permission needed. Never choose a track for these requests. Next and previous also require library permission there. Never infer from someone speaking. Only a new selection uses play with query: requires library permission, targets the granted player and replaces the queue on a unique match. Never use a query or queue edit to resume. Stay silent on acceptance. Never retry or try an alternative.",
 			parameters: Control,
 			direct: true,
 			callers: ["model"],

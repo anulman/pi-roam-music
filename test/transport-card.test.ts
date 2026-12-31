@@ -3,6 +3,7 @@ import test from "node:test";
 import type { PersonId, SessionId } from "@earendil-works/pi-roam/v1";
 import { stamp } from "../origin-web.ts";
 import { Player } from "../player.ts";
+import { identify } from "../queue-memory.ts";
 import { bind } from "./fixture.ts";
 
 const session = "local" as SessionId;
@@ -14,12 +15,12 @@ function setup() {
 	player.execute({ cmd: "replace", ids: ["red", "blue"] });
 	return { player, out, cue: () => player.localCue("owner", session) };
 }
-test("one local action cannot search, edit, start a fresh queue or act for another person", () => {
+test("one local action cannot search, edit, pick a track or act for another person", () => {
 	const { player, out, cue } = setup();
 	assert.equal(cue(), undefined);
 	player.queue.cue(0);
-	assert.equal(cue(), undefined);
-	player.play();
+	assert(cue());
+	assert(player.localAction("owner", session, cue()!, "resume"));
 	const current = cue();
 	assert(current);
 	for (const cmd of ["search", "replace", "clear", "start", "play", "resume"] as const)
@@ -221,4 +222,125 @@ test("lifecycle checkpoints neither start a cue nor replay a fresh command", () 
 	player.transport(true);
 	assert(!stale.apply("pause"));
 	assert.equal(out.state.phase, "playing");
+});
+
+function restored(cue = 2) {
+	const player = new Player();
+	const out = bind(player);
+	const tracks = ["red", "blue"].map((id) => ({ id, title: id, load: async () => new Blob() }));
+	for (const track of tracks) identify(track, track.id);
+	player.guard("source");
+	player.connect("owner", { name: "test", tracks, remembered: true }, 0, {
+		initial: { items: ["red", "blue", "red", "gone"], cue, seconds: 36 },
+		write: async () => true,
+	});
+	const page = crypto.randomUUID();
+	const device = { attachment: crypto.randomUUID(), valid: () => true };
+	const capture = () => stamp(player, "owner" as PersonId, session, page, device, () => undefined);
+	const plays = () => out.commands.filter((command) => command.type === "play");
+	return { player, out, capture, plays };
+}
+
+test("fresh ungranted resume opens only the restored occurrence at its saved offset", () => {
+	const { player, out, capture, plays } = restored();
+	assert.equal(player.phase, "paused");
+	assert.equal(out.state.phase, "idle");
+	const stale = capture();
+	assert(stale);
+	player.transport(false);
+	player.transport(true);
+	assert(!capture());
+	player.checked(player.epoch(), true);
+	assert(!stale.apply("resume"));
+	const pending = capture();
+	assert(pending);
+	assert.deepEqual(Object.keys(pending.hint).sort(), ["attachment", "nonce", "page"]);
+	assert.equal(plays().length, 0);
+	assert(pending.apply("resume"));
+	assert(!pending.apply("resume"));
+	assert.equal(plays().length, 1);
+	assert.equal(plays()[0].offset, 36);
+	assert.equal(out.items?.current.title, "red");
+	assert.equal(out.items?.previous?.title, "blue");
+	assert.equal(player.queue.current, 2);
+	assert.equal(player.position, 36);
+});
+
+test("a missing or unselected restored cue cannot fall back to the first row", () => {
+	for (const index of [-1, 3]) {
+		const { player, capture, plays } = restored(index);
+		assert.equal(player.queue.entries.length, 3);
+		assert(!capture());
+		assert.equal(plays().length, 0);
+	}
+});
+
+test("ungranted skips and stale duplicate occurrences cannot change playback", () => {
+	const { player, capture, plays } = restored();
+	const cue = player.localCue("owner", session);
+	assert(cue);
+	for (const action of ["next", "previous", "talk", "pause"] as const)
+		assert(!player.localAction("owner", session, cue, action));
+	const pending = capture();
+	assert(pending);
+	player.queue.cue(0);
+	player.queue.cue(2);
+	assert(!pending.apply("resume"));
+	player.transport(false);
+	player.transport(true);
+	player.checked(player.epoch(), false);
+	assert(!capture());
+	assert.equal(plays().length, 0);
+});
+
+test("a paused skip to an unplayed occurrence can resume without another selection", () => {
+	const { player, cue, out } = setup();
+	player.play();
+	player.pause();
+	assert(player.localAction("owner", session, cue()!, "next", true));
+	assert.equal(player.phase, "paused");
+	const id = out.state.id;
+	assert(id);
+	assert(player.localAction("owner", session, cue()!, "resume"));
+	assert.equal(out.state.id, id);
+	assert.equal(out.state.phase, "playing");
+	assert.equal(player.queue.current, 1);
+});
+
+test("a current grant can skip repeatedly while paused without starting music", () => {
+	const { player, plays } = restored();
+	const page = crypto.randomUUID();
+	const device = { attachment: crypto.randomUUID(), valid: () => true };
+	let grant: string | undefined = crypto.randomUUID();
+	const capture = () => stamp(player, "owner" as PersonId, session, page, device, () => grant);
+	assert(capture()?.apply("previous"));
+	assert.equal(player.queue.current, 1);
+	assert(capture()?.apply("previous"));
+	assert.equal(player.queue.current, 0);
+	assert(!capture()?.apply("previous"));
+	assert(capture()?.apply("next"));
+	const stale = capture();
+	grant = undefined;
+	assert(stale && !stale.apply("next"));
+	assert(!capture()?.apply("next"));
+	assert.equal(player.queue.current, 1);
+	assert.equal(player.phase, "paused");
+	assert.equal(plays().length, 0);
+});
+
+test("failed remembered proof does not follow a disconnected library to a new source", () => {
+	const { player, capture, plays } = restored();
+	player.transport(false);
+	player.transport(true);
+	player.checked(player.epoch(), false);
+	assert(!capture());
+	player.disconnect();
+	const track = { id: "new", title: "new", load: async () => new Blob() };
+	player.connect("owner", { name: "local", tracks: [track] }, player.generation);
+	player.execute({ cmd: "replace", ids: [track.id] });
+	assert(!capture());
+	player.queue.cue(0);
+	assert.equal(plays().length, 0);
+	assert(capture()?.apply("resume"));
+	assert.equal(plays().length, 1);
 });
