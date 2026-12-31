@@ -97,6 +97,7 @@ export interface Driver extends EventTarget {
 	readonly signal: AbortSignal;
 	supports?(mime: string, source: "blob" | "range"): boolean;
 	listen?(view: TransportView, prior?: Listener): Listener | undefined;
+	acceptsCompressed?(file: MediaFile, signal: AbortSignal): Promise<boolean>;
 	acceptsWave?(header: Uint8Array, size: number): boolean;
 	acceptsFlac?(header: Uint8Array): boolean;
 	voiceOutput?(): "solo" | "shared" | "pending" | "held" | "idle";

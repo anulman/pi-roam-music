@@ -68,34 +68,7 @@ export function relayTrack(share: JukeShare, title: string, ticket: Ticket): Tra
 		)
 			throw Error("Invalid recording range");
 		const response = await transfer(ticket, id, start, count, signal);
-		const h = response.headers;
-		if (
-			response.status !== 206 ||
-			h.get("ETag") !== `"${id}"` ||
-			h.get("Content-Range") !== `bytes ${start}-${start + count - 1}/${size}` ||
-			(h.has("Content-Length") && Number(h.get("Content-Length")) !== count) ||
-			(h.get("Content-Encoding") ?? "identity") !== "identity"
-		) {
-			await response.body?.cancel();
-			throw Error("Recording unavailable");
-		}
-		const reader = response.body?.getReader();
-		if (!reader) throw Error("Missing recording");
-		const bytes = new Uint8Array(count);
-		let offset = 0;
-		for (;;) {
-			const { value, done } = await reader.read();
-			if (done) break;
-			if (value.length > count - offset) {
-				await reader.cancel();
-				throw Error("Invalid recording length");
-			}
-			bytes.set(value, offset);
-			offset += value.length;
-		}
-		signal.throwIfAborted();
-		if (offset !== count) throw Error("Incomplete recording");
-		return bytes;
+		return readRange(response, id, size, start, count, signal);
 	};
 	return { id, title, type, file: { size, read, mime: streamMime(type) } };
 }
@@ -182,4 +155,42 @@ export class Sender {
 		};
 		this.#resume();
 	}
+}
+
+export async function readRange(
+	response: Response,
+	id: string,
+	size: number,
+	start: number,
+	count: number,
+	signal: AbortSignal,
+) {
+	const h = response.headers;
+	if (
+		response.status !== 206 ||
+		h.get("ETag") !== `"${id}"` ||
+		h.get("Content-Range") !== `bytes ${start}-${start + count - 1}/${size}` ||
+		(h.has("Content-Length") && Number(h.get("Content-Length")) !== count) ||
+		(h.get("Content-Encoding") ?? "identity") !== "identity"
+	) {
+		await response.body?.cancel();
+		throw Error("Recording unavailable");
+	}
+	const reader = response.body?.getReader();
+	if (!reader) throw Error("Missing recording");
+	const bytes = new Uint8Array(count);
+	let offset = 0;
+	for (;;) {
+		const { value, done } = await reader.read();
+		if (done) break;
+		if (value.length > count - offset) {
+			await reader.cancel();
+			throw Error("Invalid recording length");
+		}
+		bytes.set(value, offset);
+		offset += value.length;
+	}
+	signal.throwIfAborted();
+	if (offset !== count) throw Error("Incomplete recording");
+	return bytes;
 }

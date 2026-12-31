@@ -174,6 +174,8 @@ export class Player {
 	#formatError = "";
 	#unsupported(track: Track) {
 		const bound = this.#driver?.snapshot().route;
+		if (this.library?.named && this.#driver && switchRoute(this.#driver) === "blob")
+			return "Stop Voice before switching from a file to library streaming.";
 		if (
 			!track.file &&
 			((track.stream && bound === "blob" && (track.bytes ?? 0) > limit) || (!track.stream && bound === "range"))
@@ -182,6 +184,13 @@ export class Player {
 		if (!track.file && !track.stream && track.bytes !== undefined && track.bytes > limit)
 			return "Track exceeds the 64 MiB server limit.";
 		const mime = trackMime(track, track.codec ?? track.type);
+		if (
+			this.library?.named &&
+			(!mime ||
+				this.#driver?.supports?.(mime, "range") !== true ||
+				((mime === "audio/mpeg" || mime === "audio/mp4") && !this.#driver.acceptsCompressed))
+		)
+			return "This track needs a compatible range player and browser.";
 		const route = (track.file ? !selectedFiles.has(track) : track.stream) ? "range" : "blob";
 		return mime && this.#driver?.supports?.(mime, route) === false
 			? "Track unsupported by this source or browser."
@@ -679,12 +688,14 @@ export class Player {
 	}
 	seek(seconds: number, token: number) {
 		this.#cueEpoch++;
+		this.#libraryProbe?.abort();
 		if (!this.available || token !== this.#token || !this.seekable || !Number.isFinite(seconds)) return false;
 		return this.#driver?.dispatch({ type: "seek", position: seconds }) ?? false;
 	}
 	checkpoint = () => this.#journal?.checkpoint(this.queue, this.#seconds);
 	lifecycle = () => this.checkpoint();
 	#reset(stop = true) {
+		this.#libraryProbe?.abort();
 		this.#discardSwitch();
 		this.#formatError = "";
 		this.#token++;
@@ -719,7 +730,12 @@ export class Player {
 		this.#notify();
 	}
 	connect(person: string, source: Library, generation: number, store?: QueueStore, restore?: AbortSignal) {
-		if (generation !== this.#generation || this.library || (!source.tracks.length && !source.refresh)) {
+		if (
+			(source.named && (this.listener || this.candidate)) ||
+			generation !== this.#generation ||
+			this.library ||
+			(!source.tracks.length && !source.refresh)
+		) {
 			source.dispose?.();
 			return;
 		}
@@ -837,6 +853,7 @@ export class Player {
 		};
 	}
 	control = (command: Command): Result => {
+		if (this.library?.named) return { error: "unavailable" };
 		diag(`music.access.take.${command.cmd}`);
 		const result = this.#execute(command, true);
 		diag("error" in result ? "music.access.reply.rejected" : "music.access.reply.accepted");
@@ -892,7 +909,7 @@ export class Player {
 		switch (cmd) {
 			case "next":
 			case "previous":
-				if (!granted) return false;
+				if (!granted || this.library?.named) return false;
 				break;
 			case "pause":
 			case "talk":
@@ -908,6 +925,17 @@ export class Player {
 		return "accepted" in this.#execute({ cmd }, this.#agent || cmd === "next" || cmd === "previous");
 	}
 	execute(command: Command): Result {
+		if (this.library?.named && (command.cmd === "next" || command.cmd === "previous")) {
+			const index = this.queue.current + (command.cmd === "next" ? 1 : -1);
+			const track = this.queue.entries[index];
+			if (track && this.#verified.get(track) !== this.#driver) {
+				void this.#check(track).then((ok) => {
+					if (ok) this.#execute(command, false);
+				});
+				return { accepted: true };
+			}
+		}
+		this.#libraryProbe?.abort();
 		return this.#execute(command, false);
 	}
 	#execute(command: Command, authorized: boolean): Result {
@@ -996,6 +1024,49 @@ export class Player {
 		}
 		return { accepted: true };
 	}
+	#libraryProbe?: AbortController;
+	readonly #verified = new WeakMap<Track, Driver>();
+	async #check(track: Track) {
+		this.#libraryProbe?.abort();
+		const driver = this.#driver,
+			library = this.library;
+		if (!driver || !this.available || !library?.named || !library.tracks.includes(track) || !this.#canStart(track))
+			return false;
+		if (this.#verified.get(track) === driver) return true;
+		const pending = new AbortController();
+		this.#libraryProbe = pending;
+		const file = source(track, this.#permission);
+		const revision = this.queue.revision;
+		const valid = () =>
+			!driver.signal.aborted &&
+			!pending.signal.aborted &&
+			driver === this.#driver &&
+			this.available &&
+			this.library === library &&
+			revision === this.queue.revision;
+		try {
+			const signal = AbortSignal.any([pending.signal, driver.signal, AbortSignal.timeout(60000)]);
+			const { item } = file;
+			if (item.mime === "audio/mpeg" || item.mime === "audio/mp4") {
+				if (!(await driver.acceptsCompressed?.(item, signal))) throw Error();
+			} else await prepareSwitch(item, driver, signal);
+			if (!valid() || signal.aborted || !this.#canStart(track)) return false;
+			this.#verified.set(track, driver);
+			return true;
+		} catch {
+			if (valid()) {
+				this.#message = "Unable to stream this recording. Check its format, source and Audio output.";
+				this.#notify();
+			}
+			return false;
+		} finally {
+			file.close();
+			if (this.#libraryProbe === pending) this.#libraryProbe = undefined;
+		}
+	}
+	async playLibrary(track: Track) {
+		return (await this.#check(track)) && this.playOnly(track);
+	}
 	playOnly(track: Track, authorized = false) {
 		return (
 			!!this.#driver &&
@@ -1005,9 +1076,23 @@ export class Player {
 		);
 	}
 	play = () => {
+		const track = this.track ?? this.queue.entries[0];
+		if (this.library?.named && track && this.#verified.get(track) !== this.#driver) {
+			void this.#check(track).then((ok) => {
+				if (ok) this.#start(false);
+			});
+			return;
+		}
 		this.#start(false);
 	};
 	select(index: number, authorized = false) {
+		const track = this.queue.entries[index];
+		if (this.library?.named && track && this.#verified.get(track) !== this.#driver) {
+			void this.#check(track).then((ok) => {
+				if (ok) this.select(index, authorized);
+			});
+			return true;
+		}
 		if (this.listener || !this.#driver || !this.available || !this.#canStart(this.queue.entries[index])) return false;
 		this.#reset();
 		this.queue.cue(index);
@@ -1015,6 +1100,7 @@ export class Player {
 		return this.#start(authorized);
 	}
 	#start(authorized: boolean, explicitRequest = false) {
+		this.#libraryProbe?.abort();
 		const driver = this.#driver;
 		if (this.listener || !driver || !this.available || !this.#canStart(this.track ?? this.queue.entries[0]))
 			return false;
@@ -1042,6 +1128,7 @@ export class Player {
 		return accepted;
 	}
 	pause(talk = false) {
+		this.#libraryProbe?.abort();
 		if (this.candidate && !this.listener) this.leave(this.candidate);
 		if (this.listener) return this.leave(this.listener);
 		if (!this.track) return;

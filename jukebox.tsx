@@ -167,6 +167,7 @@ function Clock({
 }
 type Panel = { compact: boolean; player: Player; session: SessionId; person: string; children: ReactNode };
 export function JukeboxPanel(props: Panel) {
+	if (props.player.library?.named) return <>{props.children}</>;
 	const active = props.player.listener?.session;
 	if (!active || active === props.session) return <QueuePanel {...props} />;
 	return <OtherSession key={active} {...props} active={active} />;
