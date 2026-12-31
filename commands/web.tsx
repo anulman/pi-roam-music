@@ -1,4 +1,4 @@
-import { checkValue, type FacetSelf, type SessionId } from "@earendil-works/pi-roam/v1";
+import { checkValue, type FacetSelf, type SessionId, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { PageConnection, useAction, useHeld, useHost, useMe } from "@earendil-works/pi-roam/v1/web";
 import { type ItemCall, toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
@@ -16,7 +16,7 @@ import styles from "../player.module.css";
 import type { Player } from "../player.ts";
 import { browserReply } from "./access.ts";
 import { issue, matches, type Receipt } from "./consent.ts";
-import { ACCESS_TOOL, AccessOffer, Control, MusicReceiver, type Request } from "./contract.ts";
+import { ACCESS_TOOL, AccessOffer, Control, MusicReceiver, MusicReceiverV3, type Request } from "./contract.ts";
 import { ForgetAccess, useSavedAccess } from "./saved.tsx";
 import { pairingSlot } from "./slot.ts";
 
@@ -176,7 +176,8 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 	const [answered, setAnswered] = useState("");
 	const [paired, setPaired] = useState(false);
 	const tab = binding?.tab;
-	const hold = useHeld(MusicReceiver, tab ? { session, conversation, tab } : undefined, [
+	// Only the original contract carries Roam's no-linger flag. Releasing this hold ends the grant.
+	const hold = useHeld(MusicReceiverV3, tab ? { session, conversation, tab } : undefined, [
 		"pending",
 		"revoked",
 		"guard",
@@ -365,18 +366,29 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 	useLayoutEffect(() => {
 		if (!paired || !active || !binding || !pending || pending === last.current || revoked) return;
 		last.current = pending;
-		let live = true;
+		const stop = new AbortController();
 		const start = performance.now();
-		void overlap((ctx) => active.take({ id: pending }, ctx)).then((result) => {
-			if (!live || epoch !== player.epoch() || !slot.owns(binding.tab)) return;
+		void overlap(async (parent) => {
+			const ctx = withAbortSignal(AbortSignal.any([stop.signal, AbortSignal.timeout(4000)]), parent);
+			const ref = await host.get(MusicReceiver, { session, conversation, tab: binding.tab }, ctx, {
+				readyTimeout: 4000,
+			});
+			try {
+				return await ref.receive({ id: pending }, ctx);
+			} finally {
+				ref.release();
+			}
+		}).then((result) => {
+			if (stop.signal.aborted || epoch !== player.epoch() || !slot.owns(binding.tab)) return;
 			if (binding.intent !== "once" && local.read()?.id !== binding.receipt.id) return;
 			if (result.kind !== "done" || !result.value || performance.now() - start > 4000) {
 				setNote("Command expired.");
 				return;
 			}
-			const command = result.value;
+			const { command, requested } = result.value;
 			if (!checkValue(Control, command)) {
-				const reply = command.cmd === "play" && command.query?.trim() ? control(command) : { error: "unavailable" };
+				const reply =
+					command.cmd === "play" && command.query?.trim() ? control(command, requested) : { error: "unavailable" };
 				const accepted = "accepted" in reply;
 				if (accepted) setNote("");
 				else if (player.listener) setNote("This device is listening to a session. Use the session controls.");
@@ -387,13 +399,11 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 				void overlap((ctx) => active.reply({ id: pending, value: accepted }, ctx));
 				return;
 			}
-			const value = browserReply(command as Request, control(command));
+			const value = browserReply(command as Request, control(command, requested));
 			void overlap((ctx) => active.reply({ id: pending, value }, ctx));
 		});
-		return () => {
-			live = false;
-		};
-	}, [active, binding, paired, pending, overlap, control, local, revoked, epoch, player]);
+		return () => stop.abort();
+	}, [active, binding, paired, pending, overlap, control, local, revoked, epoch, player, host, session, conversation]);
 	function current() {
 		const view = props.panel.read();
 		return (

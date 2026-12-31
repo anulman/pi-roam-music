@@ -300,17 +300,25 @@ export default defineFacet((host, self) => {
 				restore: async (record, ctx) => attach(ctx.incarnation, record),
 				reply: async ({ id, value }) => receiver?.reply(id, value) ?? false,
 				take: async ({ id }) => receiver?.take(id) ?? null,
+				receive: async ({ id }) => receiver?.receive(id) ?? null,
 			};
 		},
-		{ admit: personalChat },
+		{ admit: personalChat, accepts: { 3: {} } },
 	);
 	host.serve(
 		MusicSender,
-		({ conversation }, _principal, { session }) => ({
-			request: (command, ctx) => players.request(key(session, conversation), command, ctx.abortSignal),
-			select: ({ query }, ctx) => players.select(key(session, conversation), query, ctx.abortSignal),
-		}),
+		({ conversation }, _principal, { session }) => {
+			const destination = key(session, conversation);
+			const requested = (by?: string) => by !== undefined && grants.get(destination)?.person === by;
+			return {
+				request: (command, ctx) => players.request(destination, command, ctx.abortSignal),
+				select: ({ query }, ctx) => players.select(destination, query, ctx.abortSignal),
+				play: ({ query, by }, ctx) => players.select(destination, query, ctx.abortSignal, requested(by)),
+				start: ({ command, by }, ctx) => players.request(destination, command, ctx.abortSignal, requested(by)),
+			};
+		},
 		{
+			accepts: { 1: {} },
 			admit: (_params, who) =>
 				constant(who.kind === "worker" ? allow({ session: who.session }) : deny("Session workers only")),
 		},

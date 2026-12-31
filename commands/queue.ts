@@ -9,13 +9,14 @@ export function personal(persons: readonly string[], person: string) {
 type Pending = {
 	id: string;
 	command: Command;
+	requested: boolean;
 	taken: boolean;
 	until: number;
 	finish: (reply?: Reply | boolean) => void;
 };
 type Channel = { allowed: () => boolean; notify: (id: string) => void; pending?: Pending; grant: Grant };
 
-function post(receiver: Channel, command: Command, signal?: AbortSignal) {
+function post(receiver: Channel, command: Command, signal?: AbortSignal, requested = false) {
 	return new Promise<Reply | boolean | null>((resolve) => {
 		const id = crypto.randomUUID();
 		const cancel = () => finish();
@@ -27,7 +28,7 @@ function post(receiver: Channel, command: Command, signal?: AbortSignal) {
 			resolve(value ?? (receiver.pending.taken ? null : false));
 			delete receiver.pending;
 		}
-		receiver.pending = { id, command, taken: false, until: performance.now() + 4000, finish };
+		receiver.pending = { id, command, requested, taken: false, until: performance.now() + 4000, finish };
 		signal?.addEventListener("abort", cancel, { once: true });
 		receiver.notify(id);
 	});
@@ -50,13 +51,15 @@ export function channels() {
 				}
 				return item;
 			}
+			function receive(id: string) {
+				const item = pending(id);
+				if (!item || item.taken) return null;
+				item.taken = true;
+				return { command: item.command, requested: item.requested };
+			}
 			return {
-				take(id: string) {
-					const item = pending(id);
-					if (!item || item.taken) return null;
-					item.taken = true;
-					return item.command;
-				},
+				receive,
+				take: (id: string) => receive(id)?.command ?? null,
 				reply(id: string, value: Reply | boolean) {
 					const item = pending(id);
 					if (!item?.taken) return false;
@@ -72,21 +75,21 @@ export function channels() {
 				},
 			};
 		},
-		async select(key: string, query: string, signal?: AbortSignal) {
+		async select(key: string, query: string, signal?: AbortSignal, requested = false) {
 			const receiver = active.get(key);
 			if (!receiver?.allowed() || receiver.pending || signal?.aborted) return false;
 			if (!query.trim()) return false;
-			const receipt = await post(receiver, { cmd: "play", query }, signal);
+			const receipt = await post(receiver, { cmd: "play", query }, signal, requested);
 			return typeof receipt === "boolean" ? receipt : null;
 		},
-		async request(key: string, command: Request, signal?: AbortSignal): Promise<Reply> {
+		async request(key: string, command: Request, signal?: AbortSignal, requested = false): Promise<Reply> {
 			const receiver = active.get(key);
 			if (!receiver?.allowed()) return { error: "not_shared" };
 			if (signal?.aborted) return { error: "unavailable" };
 			if (receiver.pending) return { error: "busy" };
 			const prepared = receiver.grant.prepare(command);
 			if ("error" in prepared) return prepared;
-			const reply = await post(receiver, prepared, signal);
+			const reply = await post(receiver, prepared, signal, requested && prepared.cmd === "start");
 			return reply === null || typeof reply === "boolean" ? { error: "unconfirmed" } : reply;
 		},
 	};

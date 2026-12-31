@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
+import { INPUT_ENTRY } from "@earendil-works/pi-roam/v1/harness";
 import { MyPreferences } from "@earendil-works/pi-roam/v1/preferences";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
@@ -15,12 +16,22 @@ import {
 	testServer,
 	thingsStore,
 } from "@earendil-works/pi-roam/v1/testing";
+import { LiveDoc } from "@earendil-works/pi-roam/v1/worker";
 import { remembered } from "../plugin.ts";
 import { untrustedAudio } from "../test/untrusted-audio.mjs";
 import { browserReply, Grant } from "./access.ts";
-import { AccessOffer, AccessSender, MusicPermissions, MusicReceiver, MusicSender } from "./contract.ts";
+import {
+	AccessOffer,
+	AccessSender,
+	MusicPermissions,
+	MusicReceiver,
+	MusicReceiverV3,
+	MusicSender,
+	MusicSenderV1,
+} from "./contract.ts";
 import { Jukebox } from "./jukebox.ts";
 import { channels } from "./queue.ts";
+import { selectionAuthor } from "./selection-author.ts";
 import { pairingSlot } from "./slot.ts";
 
 const music = process.env.MUSIC_PLUGIN ?? process.cwd();
@@ -72,18 +83,35 @@ test("ephemeral command: no fanout, replay, concurrent sends, or revoked deliver
 	assert.equal(await sent, true);
 	assert.equal(player.take(id), null);
 	const abort = new AbortController();
-	const aborted = broker.select("a", command.query, abort.signal);
+	const aborted = broker.select("a", command.query, abort.signal, true);
 	abort.abort();
 	assert.equal(await aborted, false);
 	assert.equal(player.take(id), null);
-	const revoked = broker.select("a", command.query);
+	const revoked = broker.select("a", command.query, undefined, true);
 	allowed = false;
+	assert.equal(player.receive(id), null);
 	assert.equal(player.take(id), null);
 	assert.equal(await revoked, false);
 	allowed = true;
-	const closed = broker.select("a", command.query);
+	const closed = broker.select("a", command.query, undefined, true);
 	player.close();
 	assert.equal(await closed, false);
+	assert.equal(player.receive(id), null);
+	const stale = id;
+	const next = broker.connect(
+		"a",
+		() => true,
+		(value) => {
+			id = value;
+		},
+		new Grant(),
+	);
+	const fresh = broker.select("a", command.query);
+	assert.equal(next.receive(stale), null);
+	assert.equal(next.reply(stale, true), false);
+	assert.deepEqual(next.receive(id), { command, requested: false });
+	assert(next.reply(id, true));
+	assert(await fresh);
 	assert.equal(player.take(id), null);
 });
 
@@ -100,7 +128,10 @@ test(
 		const other = await server.client({ kind: "worker", session: crypto.randomUUID() }, ctx);
 		const params = { session, conversation: "1", tab: crypto.randomUUID() };
 		const dispatch = (client, conversation = "1") =>
-			client.root(async (c) => (await c.get(MusicSender, { conversation })).select({ query: "Synthetic" }, c), ctx);
+			client.root(
+				async (c) => (await c.get(MusicSenderV1, { conversation })).select({ query: "Synthetic" }, c),
+				ctx,
+			);
 		await assert.rejects(dispatch(browser));
 		await assert.rejects(worker.root(async (c) => c.get(MusicReceiver, params), ctx));
 		assert.equal(await dispatch(worker), false);
@@ -114,10 +145,27 @@ test(
 			for (let i = 0; i < 100 && !receiver.pending.value; i++) await new Promise((r) => setTimeout(r, 10));
 			const id = receiver.pending.value;
 			assert.ok(id);
-			assert.deepEqual(await receiver.take({ id }, c), { cmd: "play", query: "Synthetic" });
+			const old = await c.get(MusicReceiverV3, params);
+			assert.deepEqual(await old.take({ id }, c), { cmd: "play", query: "Synthetic" });
 			assert.equal(await receiver.reply({ id, value: true }, c), true);
 			assert.equal(await sent, true);
 			assert.equal(await receiver.take({ id }, c), null);
+			const mismatch = worker.root(
+				async (root) =>
+					(await root.get(MusicSender, { conversation: "1" })).play(
+						{ query: "Synthetic", by: crypto.randomUUID() },
+						root,
+					),
+				ctx,
+			);
+			for (let i = 0; i < 100 && receiver.pending.value === id; i++) await new Promise((r) => setTimeout(r, 10));
+			const next = receiver.pending.value;
+			assert.deepEqual(await receiver.receive({ id: next }, c), {
+				command: { cmd: "play", query: "Synthetic" },
+				requested: false,
+			});
+			assert(await receiver.reply({ id: next, value: true }, c));
+			assert.equal(await mismatch, true);
 			const pi = (await thingsStore(server.host, ctx)).pi;
 			const { workspace } = await server.host.root(
 				async (root) =>
@@ -184,7 +232,38 @@ test(
 	},
 );
 
-test("a real Roam worker dispatches a scripted personal command", { timeout: 60000 }, async (t) => {
+test("request origin expires and does not follow a wake, superseding input or restarted task", async () => {
+	const person = crypto.randomUUID();
+	const live = {
+		run: { taskId: 1, first: 3, inputs: [4], turns: 3 },
+		tools: [{ taskId: 2, callId: "call", status: "running" }],
+	};
+	const message = { role: "user", timestamp: Date.now() };
+	const task = { owner: 1, state: { status: "running" }, restarts: 0 };
+	const inbox = { items: [] };
+	const tx = {
+		doc: (kind) => (kind === LiveDoc ? live : inbox),
+		task: (id) => (id === 2 ? task : {}),
+		submission: () => ({ type: "input", status: "placed", conversationId: 1, entry: 3 }),
+		entry: () => ({ kind: INPUT_ENTRY, data: { author: { kind: "person", person } }, model: [message] }),
+	};
+	const api = { conversationId: 1, taskId: 2, callId: "call", caller: "model", commit: (fn) => fn(tx) };
+	assert.equal(await selectionAuthor(api, ctx), person);
+	assert.equal(await selectionAuthor({ ...api, wake: { kind: "time" } }, ctx), undefined);
+	inbox.items.push({});
+	assert.equal(await selectionAuthor(api, ctx), undefined);
+	inbox.items.pop();
+	task.restarts = 1;
+	assert.equal(await selectionAuthor(api, ctx), undefined);
+	task.restarts = 0;
+	message.timestamp -= 300_000;
+	assert.equal(await selectionAuthor(api, ctx), undefined);
+});
+test("a real Roam worker dispatches a scripted personal command", { timeout: 60000 }, (t) => selectionRun(t, false));
+test("agent-only runs retain granted commands without a cold start request", { timeout: 60000 }, (t) =>
+	selectionRun(t, true),
+);
+async function selectionRun(t, agent) {
 	const server = await testServer({ plugins: [...plugins, TEST_MODEL_PROVIDER] }, ctx);
 	const withoutDebug = [
 		{
@@ -206,7 +285,7 @@ test("a real Roam worker dispatches a scripted personal command", { timeout: 600
 				callAnswer("speech_music", { cmd: "pause" }),
 				callAnswer("speech_music", { cmd: "play", query: "Synthetic" }),
 				callAnswer("codemode", {
-					code: `const found=await tools.music__search({text:"aura",sort:"title"}); const edited=await tools.music__queue({cmd:"replace",ids:found.entries.map(e=>e.id).reverse()});return await tools.music__queue({cmd:"inspect"})`,
+					code: `const found=await tools.music__search({text:"aura",sort:"title"}); const edited=await tools.music__queue({cmd:"replace",ids:found.entries.map(e=>e.id).reverse()});await tools.music__queue({cmd:"start",position:0,revision:edited.revision});return await tools.music__queue({cmd:"inspect"})`,
 				}),
 				"done",
 			],
@@ -240,22 +319,31 @@ test("a real Roam worker dispatches a scripted personal command", { timeout: 600
 		await server.host.root(
 			async (c) =>
 				(await c.get(SessionControl, { session })).send(
-					{ text: "Limit viewers to listening and pause here", author: by, requestId: "test" },
+					{
+						text: "Play Synthetic and start my queue",
+						author: agent ? { kind: "agent", session, name: "Test" } : by,
+						requestId: "test",
+					},
 					c,
 				),
 			ctx,
 		);
 		for (let i = 0; i < 120 && !receiver.pending.value; i++) await new Promise((r) => setTimeout(r, 50));
 		assert.deepEqual(server.errors, withoutDebug);
-		assert.ok(prompt.card.value);
+		assert.equal(!!prompt.card.value, !agent);
 		assert.ok(receiver.pending.value);
 		let last = receiver.pending.value;
-		assert.deepEqual(await receiver.take({ id: last }, c), { cmd: "play", query: "Synthetic" });
+		assert.deepEqual(await receiver.receive({ id: last }, c), {
+			command: { cmd: "play", query: "Synthetic" },
+			requested: !agent,
+		});
+		assert.equal(await receiver.take({ id: last }, c), null);
 		assert.equal(await receiver.reply({ id: last, value: true }, c), true);
 		const page = fixture(2);
 		for (const [command, response] of [
 			[{ cmd: "search", search: { text: "aura", sort: "title" } }, page],
 			[{ cmd: "replace", ids: page.entries.map((e) => e.id).reverse() }, state],
+			[{ cmd: "start", position: 0, revision: state.revision }, state],
 			[
 				{ cmd: "inspect" },
 				{
@@ -271,12 +359,15 @@ test("a real Roam worker dispatches a scripted personal command", { timeout: 600
 			for (let i = 0; i < 100 && receiver.pending.value === last; i++) await new Promise((r) => setTimeout(r, 50));
 			assert.notEqual(receiver.pending.value, last, JSON.stringify(command));
 			last = receiver.pending.value;
-			assert.deepEqual(await receiver.take({ id: last }, c), command);
+			assert.deepEqual(await receiver.receive({ id: last }, c), {
+				command,
+				requested: !agent && command.cmd === "start",
+			});
 			assert.equal(await receiver.reply({ id: last, value: response }, c), true);
 		}
 		assert.deepEqual(server.errors, withoutDebug);
 	}, ctx);
-});
+}
 const state = { revision: 151, total: 2, phase: "idle", current: -1 };
 const find = { cmd: "search", search: { text: "aura" } };
 function fixture(size = 2) {

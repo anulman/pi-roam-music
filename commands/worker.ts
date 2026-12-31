@@ -48,6 +48,7 @@ import {
 } from "./contract.ts";
 import { isPolicy, JUKE_TOOL, JukeProposal, JukeRequest } from "./jukebox.ts";
 import { parseSeek } from "./seek.ts";
+import { selectionAuthor } from "./selection-author.ts";
 
 const Devices = plugin("anulman.devices").registry<
 	never,
@@ -272,10 +273,11 @@ export default defineFacet((host, facet) => {
 				if (!action) return denied;
 				if (query !== undefined) {
 					if (cmd !== "play" || !query.trim()) return denied;
-					const ok = await chord(
-						async (root) => (await root.get(MusicSender, { conversation })).select({ query }, root),
-						ctx,
-					);
+					const by = await selectionAuthor(api, ctx);
+					const ok = await chord(async (root) => {
+						const sender = await root.get(MusicSender, { conversation });
+						return by ? sender.play({ query, by }, root) : sender.select({ query }, root);
+					}, ctx);
 					return ok
 						? success
 						: ok === null
@@ -363,10 +365,11 @@ export default defineFacet((host, facet) => {
 			replay: "unsafe",
 			execute: async (command, api, context) => {
 				const conversation = conversationKey(api.conversationId);
-				const value = await chord(
-					async (ctx) => (await ctx.get(MusicSender, { conversation })).request(command, ctx),
-					context,
-				);
+				const by = command.cmd === "start" ? await selectionAuthor(api, context) : undefined;
+				const value = await chord(async (ctx) => {
+					const sender = await ctx.get(MusicSender, { conversation });
+					return by ? sender.start({ command, by }, ctx) : sender.request(command, ctx);
+				}, context);
 				if ("facets" in value) return answered({ error: "invalid" });
 				return answered(value);
 			},

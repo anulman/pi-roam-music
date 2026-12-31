@@ -1,6 +1,7 @@
 import {
 	arr,
 	bool,
+	evolve,
 	int,
 	lit,
 	method,
@@ -116,7 +117,7 @@ export const MusicPermissions = music.remote("permissions", {
 	state: {},
 	methods: { forget: method(obj({ id: handle }), bool()) },
 });
-export const MusicReceiver = music.remote(
+export const MusicReceiverV3 = music.remote(
 	"receiver-v3",
 	{
 		version: 3,
@@ -134,7 +135,10 @@ export const MusicReceiver = music.remote(
 	},
 	{ linger: false },
 );
-export const MusicSender = music.remote("library-sender", {
+export const MusicReceiver = evolve(MusicReceiverV3, (e) =>
+	e.addMethod("receive", obj({ id: handle }), union([nul(), obj({ command: Command, requested: bool() })])),
+);
+export const MusicSenderV1 = music.remote("library-sender", {
 	version: 1,
 	params: { conversation: ConversationKey },
 	hostAddress: () => Server(),
@@ -145,6 +149,12 @@ export const MusicSender = music.remote("library-sender", {
 		request: method(Request, Reply),
 	},
 });
+
+export const MusicSender = evolve(MusicSenderV1, (e) =>
+	e
+		.addMethod("play", obj({ by: PersonId, query: str({ min: 1, max: 100 }) }), union([bool(), nul()]))
+		.addMethod("start", obj({ by: PersonId, command: Queue }), Reply),
+);
 
 export const ACCESS_TOOL = "music_access";
 export const AccessRequest = obj({});

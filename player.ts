@@ -864,10 +864,10 @@ export class Player {
 			...(this.waitingForOutput ? { waitingForOutput: true } : {}),
 		};
 	}
-	control = (command: Command): Result => {
+	control = (command: Command, requested = false): Result => {
 		if (this.library?.named) return { error: "unavailable" };
 		diag(`music.access.take.${command.cmd}`);
-		const result = this.#execute(command, true);
+		const result = this.#execute(command, true, requested);
 		diag("error" in result ? "music.access.reply.rejected" : "music.access.reply.accepted");
 		return result;
 	};
@@ -968,7 +968,7 @@ export class Player {
 		this.#libraryProbe?.abort();
 		return this.#execute(command, false);
 	}
-	#execute(command: Command, authorized: boolean): Result {
+	#execute(command: Command, authorized: boolean, requested = false): Result {
 		const tracks = this.library?.tracks;
 		const unavailable = { error: "unavailable" } as const;
 		if (this.listener || !tracks?.length || (!this.available && (authorized || command.cmd !== "pause")))
@@ -994,7 +994,7 @@ export class Player {
 				if (command.revision !== this.queue.revision) return { error: "stale" };
 				const index = command.position ?? 0;
 				if (!this.queue.entries[index]) return { error: "invalid" };
-				return this.select(index, authorized) ? this.queueState() : unavailable;
+				return this.select(index, authorized, requested) ? this.queueState() : unavailable;
 			}
 			case "pause":
 			case "talk": {
@@ -1036,7 +1036,7 @@ export class Player {
 						}
 						return choice;
 					}
-					if (!this.playOnly(choice.track, authorized)) return unavailable;
+					if (!this.playOnly(choice.track, authorized, requested)) return unavailable;
 				} else if (!this.#start(authorized)) return unavailable;
 				break;
 			}
@@ -1106,12 +1106,12 @@ export class Player {
 	async playLibrary(track: Track) {
 		return (await this.#check(track)) && this.playOnly(track);
 	}
-	playOnly(track: Track, authorized = false) {
+	playOnly(track: Track, authorized = false, requested = false) {
 		return (
 			!!this.#driver &&
 			this.#canStart(track) &&
 			!("error" in this.execute({ cmd: "replace", ids: [track.id] })) &&
-			this.select(0, authorized)
+			this.select(0, authorized, requested)
 		);
 	}
 	play = () => {
@@ -1124,7 +1124,7 @@ export class Player {
 		}
 		this.#start(false);
 	};
-	select(index: number, authorized = false) {
+	select(index: number, authorized = false, requested = false) {
 		const track = this.queue.entries[index];
 		if (this.library?.named && track && this.#verified.get(track) !== this.#driver) {
 			void this.#check(track).then((ok) => {
@@ -1136,7 +1136,7 @@ export class Player {
 		this.#reset();
 		this.queue.cue(index);
 		this.#seconds = 0;
-		return this.#start(authorized);
+		return this.#start(authorized, authorized && requested);
 	}
 	#start(authorized: boolean, explicitRequest = false) {
 		this.#libraryProbe?.abort();
