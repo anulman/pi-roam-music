@@ -3,11 +3,11 @@ import { useAction, useHeld, useWorkspace } from "@earendil-works/pi-roam/v1/web
 import { useLayoutEffect, useState } from "react";
 import { Jukebox, type JukeView, type SharedTrack } from "./commands/jukebox.ts";
 import type { useRoom } from "./jukebox.tsx";
-import { selectedFiles } from "./local.ts";
+import { localFormat, selectedFiles } from "./local.ts";
 import styles from "./player.module.css";
 import type { Player } from "./player.ts";
 import type { Track } from "./provider.ts";
-import { offered, Sender } from "./relay.ts";
+import { offered, Sender, streamMime } from "./relay.ts";
 
 type Box = NonNullable<ReturnType<typeof useRoom>["box"]>;
 type Props = {
@@ -102,10 +102,11 @@ export function Sharing({ player, session, person, view, box, track, remote }: P
 	const { share, shareNonce, guard, revision } = view;
 	const row = view.queue[view.index];
 	const file = track && selectedFiles.get(track);
+	const type = track && localFormat(track);
 	const approve = async (file: File, nonce: string) => {
 		setConfirm(undefined);
 		const grant = player.pairedWith(person);
-		if (!grant || !track || track.type !== "flac" || player.publications.has(session)) return;
+		if (!grant || !track || !type || player.publications.has(session)) return;
 		const p: Publication = {
 			session,
 			tab: pairs.tab,
@@ -120,10 +121,7 @@ export function Sharing({ player, session, person, view, box, track, remote }: P
 		player.publications.set(session, p);
 		message("");
 		const result = await run((ctx) =>
-			box.share(
-				{ nonce, key: row.key, insertedAt: row.insertedAt, revision, guard, type: "flac", size: file.size },
-				ctx,
-			),
+			box.share({ nonce, key: row.key, insertedAt: row.insertedAt, revision, guard, type, size: file.size }, ctx),
 		);
 		const id = result.kind === "done" ? result.value : "";
 		if (id.length !== 36) {
@@ -156,7 +154,11 @@ export function Sharing({ player, session, person, view, box, track, remote }: P
 				</small>
 				{offered(view) && (
 					<small>
-						{track ? "Using your paired recording." : "Streams on demand. A seek may wait up to 15 seconds."}
+						{track
+							? "Using your paired recording."
+							: streamMime(share.type)
+								? "Streams on demand. A seek may wait up to 15 seconds."
+								: "Pair your own recording to listen here."}
 					</small>
 				)}
 				{(share.mine || view.admin) && (
@@ -179,9 +181,8 @@ export function Sharing({ player, session, person, view, box, track, remote }: P
 			</section>
 		);
 	}
-	if (!file || !view.manage || !shareNonce || !name) return notice || null;
-	if (track?.type !== "flac")
-		return <small>Only local FLAC files can be shared. Other listeners can pair their own recordings.</small>;
+	if (!file || !view.manage || !shareNonce || workspace.kind !== "ready") return notice || null;
+	if (!type) return <small>Unrecognized audio type. Other listeners can pair their own recordings.</small>;
 	const pending = player.publications.has(session);
 	return (
 		<section data-recording-share="" className={styles.sharing}>
@@ -199,8 +200,11 @@ export function Sharing({ player, session, person, view, box, track, remote }: P
 			) : (
 				<>
 					<strong>
-						Share {file.name} with {name}?
+						Share {file.name} with {name || `this session (${session.slice(-6)})`}?
 					</strong>
+					{!streamMime(type) && (
+						<small>This format can be shared, but Music can’t stream it here. Readers may still save it.</small>
+					)}
 					<small>
 						Only share files you have permission to distribute. The host and current and future session readers
 						can save the file, including tags and artwork. Stopping sharing can’t recall copies.

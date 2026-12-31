@@ -28,7 +28,15 @@ export function audioMime(type?: string, codec?: string) {
 function audioType(file: File) {
 	return /^audio\/[a-z0-9.+-]+$/i.test(file.type) ? file.type : undefined;
 }
+export function localFormat(track: Track) {
+	const file = selectedFiles.get(track);
+	if (!file) return;
+	if (track.type && extensions.has(track.type)) return track.type;
+	const mime = audioType(file)?.toLowerCase();
+	if (mime && mime.length <= 127) return mime;
+}
 export function trackMime(track: Track, codec?: string) {
+	if (track.file?.mime) return track.file.mime;
 	const local = selectedFiles.get(track);
 	if (local && !extensions.has(track.type ?? "")) return audioType(local);
 	return audioMime(track.type, codec);

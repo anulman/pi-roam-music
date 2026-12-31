@@ -11,14 +11,15 @@ import type { Library, Track } from "./provider.ts";
 import { Expired } from "./providers/cloud/dropbox.ts";
 import { Queue } from "./queue.ts";
 import { QueueJournal, type QueueStore, restoreQueue } from "./queue-memory.ts";
-import { offered, Relay, type Ticket } from "./relay.ts";
+import { offered, Relay, streamMime, type Ticket, waveMime } from "./relay.ts";
 import { WindowedQueue } from "./selection.ts";
 import { source } from "./source.ts";
-import { prepareSwitch, switchRoute } from "./switch-source.ts";
+import { prepareSwitch, switchRoute, UnsupportedWave } from "./switch-source.ts";
 
 type Switch = {
-	prior: Listening;
-	from: ReturnCue;
+	prior?: Listening;
+	from?: ReturnCue;
+	previous?: Snapshot;
 	target: Listening;
 	track: Track;
 	timeout: ReturnType<typeof setTimeout>;
@@ -198,7 +199,9 @@ export class Player {
 	relayIssue(view: JukeView) {
 		const share = offered(view),
 			driver = this.#driver;
-		if (!share || share.type !== "flac") return "Shared recording unavailable.";
+		if (!share) return "Shared recording unavailable.";
+		const mime = streamMime(share.type);
+		if (!mime) return "Music can’t stream this shared format. Pair your own recording instead.";
 		if (!driver) return audioRequired;
 		const voice = driver.voiceOutput?.();
 		if (voice === "solo" || voice === "pending")
@@ -206,12 +209,14 @@ export class Player {
 		if (voice !== "idle" && voice !== "shared") return "Waiting for audio output.";
 		if (switchRoute(driver) === "blob")
 			return "Different audio format. Pause on this device and turn Voice off before retrying.";
-		if (driver.supports?.("audio/flac", "range") === false) return "This browser cannot stream shared FLAC.";
+		if (mime === waveMime && (!driver.acceptsWave || driver.supports?.(mime, "range") !== true))
+			return "This browser cannot stream shared PCM WAV.";
+		if (driver.supports?.(mime, "range") === false) return "This browser cannot stream shared FLAC.";
 		return "";
 	}
 	#releaseSessionAudio() {
 		const binding = this.#binding;
-		if (binding?.sessionAudio && !this.listener && binding.driver.voiceOutput?.() === "idle") {
+		if (binding?.sessionAudio && !this.listener && !this.#switch && binding.driver.voiceOutput?.() === "idle") {
 			binding.sessionAudio = false;
 			if (!this.library) this.#configure();
 		}
@@ -235,6 +240,7 @@ export class Player {
 			clearTimeout(pending.timeout);
 			pending.file?.close();
 			pending.target.output.release();
+			this.#releaseSessionAudio();
 		}
 		this.#startingFrom = undefined;
 		this.resumeCue = undefined;
@@ -300,11 +306,15 @@ export class Player {
 		const output = this.#driver.listen(initial, prior?.output);
 		if (!output) return false;
 		const target = { session, pairs, output, view, relay };
-		if (prior && from) {
+		if (prior || (relay && (this.#window || track.file?.mime === waveMime))) {
 			this.#switch = {
 				prior,
 				target,
-				from: { session: prior.session, view: prior.view, track: from, relay: prior.relay },
+				previous: this.#active,
+				from:
+					prior && from
+						? { session: prior.session, view: prior.view, track: from, relay: prior.relay }
+						: undefined,
 				track,
 				ready: false,
 				deadline: performance.now() + 15000,
@@ -318,30 +328,32 @@ export class Player {
 			this.checkpoint();
 			this.#reset();
 			this.listener = target;
-			if (relay && !this.library && this.#binding && !this.#binding.sessionAudio) {
-				if (this.#binding.driver.voiceOutput?.() !== "idle") {
-					this.leave(target, "Wait for Voice or turn it off before joining.");
-					return false;
-				}
-				this.#binding.sessionAudio = true;
-				this.#configure();
+		}
+		if (relay && !this.library && this.#binding && !this.#binding.sessionAudio) {
+			if (this.#binding.driver.voiceOutput?.() !== "idle") {
+				this.leave(target, "Wait for Voice or turn it off before joining.");
+				return false;
 			}
+			this.#binding.sessionAudio = true;
+			this.#configure();
 		}
 		this.jukeboxError = "";
 		this.#notify();
 		return true;
 	}
+	#originValid(pending: Switch) {
+		if (pending.prior) return pending.prior.output.active && this.sharedState?.phase === "playing";
+		return this.#active?.id === pending.previous?.id && this.#active?.phase === pending.previous?.phase;
+	}
 	#preflight(pending: Switch, view: JukeView) {
 		const { prior, from, target, track } = pending;
 		if (
 			this.listener !== prior ||
-			!prior.output.active ||
-			this.sharedState?.phase !== "playing" ||
+			!this.#originValid(pending) ||
 			performance.now() >= pending.deadline ||
 			!view.lease ||
 			(pending.lease !== undefined && pending.lease !== view.lease) ||
-			!unchanged(from.view, prior.view) ||
-			this.#selected(prior, prior.view) !== from.track ||
+			(prior && from && (!unchanged(from.view, prior.view) || this.#selected(prior, prior.view) !== from.track)) ||
 			!unchanged(target.view, view) ||
 			this.#selected(target, view) !== track ||
 			!this.playable(track) ||
@@ -363,7 +375,13 @@ export class Player {
 					pending.ready = true;
 					this.#notify();
 				},
-				() => this.leave(target, "Could not open that recording. Check the file or pairing."),
+				(error) =>
+					this.leave(
+						target,
+						error instanceof UnsupportedWave
+							? "This WAV profile isn’t supported. Pair a local recording or use standard PCM WAV."
+							: "Could not open that recording. Check the file or pairing.",
+					),
 			);
 		}
 		return pending.ready;
@@ -382,7 +400,7 @@ export class Player {
 		if (staging) {
 			if (!this.#preflight(staging, view)) return;
 		} else if (listener !== this.listener) return;
-		else if (pending && !unchanged(pending.from.view, view))
+		else if (pending?.from && !unchanged(pending.from.view, view))
 			this.leave(pending.target, "Session changed. Check the queue before switching.");
 		const selected = selection(view);
 		const changed = listener.output.active ? "" : "Session changed. Play here to join again.";
@@ -406,6 +424,10 @@ export class Player {
 					if (this.#switch !== staging || this.listener !== staging.prior || !staging.file) return false;
 					this.#switch = undefined;
 					clearTimeout(staging.timeout);
+					if (!staging.prior && this.#window) {
+						this.checkpoint();
+						this.#reset(false);
+					}
 					this.#startingFrom = staging.from;
 					this.listener = listener;
 					this.#shared?.close();
@@ -504,7 +526,7 @@ export class Player {
 		const snapshot = this.#driver?.snapshot();
 		const window = this.#window;
 		if (this.#startingFrom && this.sharedState?.phase === "playing") this.#startingFrom = undefined;
-		if (this.#switch && this.sharedState?.phase !== "playing") this.#discardSwitch();
+		if (this.#switch && !this.#originValid(this.#switch)) this.#discardSwitch();
 		if (
 			this.listener &&
 			this.#shared &&
@@ -931,6 +953,7 @@ export class Player {
 		return accepted;
 	}
 	pause(talk = false) {
+		if (this.candidate && !this.listener) this.leave(this.candidate);
 		if (this.listener) return this.leave(this.listener);
 		if (!this.track) return;
 		this.#talk = talk;

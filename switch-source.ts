@@ -1,5 +1,7 @@
 import type { Driver, Item } from "./driver-contract.ts";
 
+import { waveMime } from "./relay.ts";
+export class UnsupportedWave extends Error {}
 export function switchRoute(driver: Driver) {
 	return driver.preparedRoute ? driver.preparedRoute() : driver.snapshot().route;
 }
@@ -19,6 +21,15 @@ export async function prepareSwitch(item: Item, driver: Driver, signal: AbortSig
 	}
 	if (route && (route === "blob") !== !!item.blob) throw Error("Incompatible playback route");
 	if (!item.blob) {
+		if (item.mime === waveMime) {
+			if (
+				item.size < 44 ||
+				!driver.acceptsWave ||
+				!driver.acceptsWave(await item.read(0, 44, signal, "warm"), item.size)
+			)
+				throw new UnsupportedWave();
+			return;
+		}
 		const bytes = await item.read(0, Math.min(item.size, 42), signal, "warm");
 		if (driver.acceptsFlac && !driver.acceptsFlac(bytes)) throw Error("Unsupported stream");
 		return;

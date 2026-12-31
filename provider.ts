@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 import type { Driver, Item, ReadPurpose } from "./driver-contract.ts";
 
 export interface RangeFile {
+	mime?: string;
 	size: number;
 	read(
 		offset: number,

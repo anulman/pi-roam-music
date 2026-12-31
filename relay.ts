@@ -41,6 +41,20 @@ export function offered(view: JukeView) {
 		share = view.share;
 	return share && row && share.key === row.key && share.insertedAt === row.insertedAt ? share : undefined;
 }
+export const waveMime = "audio/wav; codecs=1";
+export function streamMime(type: string) {
+	switch (type) {
+		case "flac":
+		case "audio/flac":
+		case "audio/x-flac":
+			return "audio/flac";
+		case "wav":
+		case "audio/wav":
+		case "audio/wave":
+		case "audio/x-wav":
+			return waveMime;
+	}
+}
 export function relayTrack(share: JukeShare, title: string, ticket: Ticket): Track {
 	const { id, size, type } = share;
 	const read = async (start: number, count: number, signal: AbortSignal) => {
@@ -83,7 +97,7 @@ export function relayTrack(share: JukeShare, title: string, ticket: Ticket): Tra
 		if (offset !== count) throw Error("Incomplete recording");
 		return bytes;
 	};
-	return { id, title, type, file: { size, read } };
+	return { id, title, type, file: { size, read, mime: streamMime(type) } };
 }
 
 export class Relay {

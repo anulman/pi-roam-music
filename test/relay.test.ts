@@ -3,6 +3,7 @@ import test from "node:test";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { type JukeView, sharePage } from "../commands/jukebox.ts";
 import type { Driver, Listener } from "../driver-contract.ts";
+import { local, localFormat } from "../local.ts";
 import { Player } from "../player.ts";
 import { relayTrack, Sender, sendPage, transfer } from "../relay.ts";
 import { Output } from "./fixture.ts";
@@ -39,7 +40,6 @@ function fixture() {
 	const player = new Player(),
 		out = new Output();
 	let voice: ReturnType<NonNullable<Driver["voiceOutput"]>> = "idle";
-	let owner: Listener | undefined;
 	const listen: NonNullable<Driver["listen"]> = (_, prior) => {
 		let active = false;
 		const listener: Listener = {
@@ -60,7 +60,6 @@ function fixture() {
 			advance(_, __, source) {
 				if (active) return;
 				prior?.release();
-				owner = listener;
 				active = true;
 				if (!source.start(0)) source.leave("Failed");
 			},
@@ -73,7 +72,6 @@ function fixture() {
 		player,
 		out,
 		driver,
-		owner: () => owner,
 		voice(next: typeof voice) {
 			voice = next;
 			out.dispatchEvent(new Event("change"));
@@ -310,3 +308,91 @@ test("obsolete local reads count against the four-page bound until settled", asy
 	sender.close();
 	reads[4].reject();
 });
+
+test("publisher accepts selected local audio without granting transfer from a library provider", () => {
+	const audio = local([
+		new File(["a"], "song.mp3"),
+		new File(["b"], "clip.WAV"),
+		new File(["c"], "voice", { type: "audio/ogg" }),
+		new File(["d"], "raw.bin"),
+	]);
+	assert.deepEqual(audio.tracks.map(localFormat), ["mp3", "wav", "audio/ogg"]);
+	assert.equal(localFormat({ ...audio.tracks[0] }), undefined);
+});
+
+test("unsupported receiver refuses without requesting bytes or disturbing private output", () => {
+	const { player, out } = fixture();
+	const [track] = local([new File(["a"], "song.mp3")]).tracks;
+	player.connect("reader", { name: "private", tracks: [track] }, 0);
+	assert(player.playOnly(track));
+	const before = out.commands.length;
+	for (const type of ["mp3", "audio/ogg", "wav"]) {
+		const v = { ...view, share: { ...share, type } };
+		assert.match(player.relayIssue(v), /stream/);
+		assert(!player.join(session, v));
+	}
+	assert.equal(out.commands.length, before);
+	assert.equal(out.state.phase, "playing");
+});
+
+for (const outcome of ["ok", "profile", "cancel", "generation", "pending", "revoked", "private"] as const)
+	test(`WAV admission: ${outcome}`, async (t) => {
+		const { player, driver, out, voice } = fixture();
+		const length = 81920044;
+		const v = { ...view, share: { ...share, size: length, type: "audio/x-wav" } };
+		Object.assign(driver, {
+			supports: (mime: string, route: string) =>
+				route === "blob" || (mime === "audio/wav; codecs=1" && route === "range"),
+			acceptsWave: (header: Uint8Array, size: number) =>
+				header.length === 44 && size === length && outcome !== "profile" && outcome !== "private",
+		});
+		Object.defineProperty(globalThis, "location", {
+			configurable: true,
+			value: { origin: "https://example.invalid" },
+		});
+		Object.defineProperty(globalThis, "sessionStorage", {
+			configurable: true,
+			value: { getItem: () => "synthetic" },
+		});
+		const fetch = t.mock.method(globalThis, "fetch", async (_: unknown, init: RequestInit) => {
+			assert.equal(new Headers(init.headers).get("Range"), "bytes=0-43");
+			return new Response(new Uint8Array(44), {
+				status: 206,
+				headers: { ETag: `"${id}"`, "Content-Range": `bytes 0-43/${length}` },
+			});
+		});
+		const playing = outcome === "private";
+		if (playing) {
+			const [track] = local([new File(["a"], "song.mp3")]).tracks;
+			player.connect("reader", { name: "private", tracks: [track] }, 0);
+			assert(player.playOnly(track));
+		}
+		const before = out.commands.length;
+		assert(player.join(session, v));
+		const candidate = player.candidate!;
+		assert(candidate);
+		player.follow(candidate, v, 0, async () => path());
+		if (outcome === "cancel") player.leave(candidate);
+		if (outcome === "pending") voice("pending");
+		await new Promise((resolve) => setImmediate(resolve));
+		player.follow(
+			candidate,
+			outcome === "generation"
+				? { ...v, share: { ...v.share, id: crypto.randomUUID() } }
+				: outcome === "revoked"
+					? { ...v, share: undefined }
+					: v,
+			0,
+			async () => path(),
+		);
+		assert(!player.candidate);
+		assert.equal(fetch.mock.callCount(), outcome === "cancel" ? 0 : 1);
+		const commands = out.commands.slice(before);
+		assert.equal(commands.filter((c) => c.type === "play").length, outcome === "ok" ? 1 : 0);
+		assert.equal(commands.filter((c) => c.type === "stop").length, 0);
+		if (playing) assert.equal(out.state.phase, "playing");
+		if (outcome === "profile" || playing) assert.match(player.jukeboxError, /WAV profile/);
+		if (outcome === "ok") assert.equal(out.items?.current.mime, "audio/wav; codecs=1");
+		else if (!playing && outcome !== "pending")
+			assert(commands.filter((c) => c.type === "configure").at(-1)?.idleVoice);
+	});
