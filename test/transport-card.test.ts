@@ -260,6 +260,7 @@ test("fresh ungranted resume opens only the restored occurrence at its saved off
 	assert(!pending.apply("resume"));
 	assert.equal(plays().length, 1);
 	assert.equal(plays()[0].offset, 36);
+	assert.equal(plays()[0].explicitRequest, true);
 	assert.equal(out.items?.current.title, "red");
 	assert.equal(out.items?.previous?.title, "blue");
 	assert.equal(player.queue.current, 2);

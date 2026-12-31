@@ -900,6 +900,7 @@ export class Player {
 				break;
 			case "resume":
 				if (this.phase !== "paused" && this.phase !== "talking") return false;
+				if (!this.#window) return this.#start(this.#agent, true);
 				break;
 			default:
 				return false;
@@ -1013,7 +1014,7 @@ export class Player {
 		this.#seconds = 0;
 		return this.#start(authorized);
 	}
-	#start(authorized: boolean) {
+	#start(authorized: boolean, explicitRequest = false) {
 		const driver = this.#driver;
 		if (this.listener || !driver || !this.available || !this.#canStart(this.track ?? this.queue.entries[0]))
 			return false;
@@ -1026,7 +1027,12 @@ export class Player {
 		if (this.#active?.phase === "error") this.#reset();
 		this.#agent = authorized;
 		this.#window ??= new WindowedQueue(this.queue, this.#permission, this.playable);
-		const accepted = driver.dispatch({ type: "play", selection: this.#window.selection(), offset: this.#seconds });
+		const accepted = driver.dispatch({
+			type: "play",
+			selection: this.#window.selection(),
+			offset: this.#seconds,
+			...(explicitRequest && { explicitRequest: true }),
+		});
 		if (!accepted && !this.#active) {
 			this.#reset(false);
 			this.#message = "Audio output is not ready.";

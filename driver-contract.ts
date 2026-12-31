@@ -41,7 +41,7 @@ export interface Snapshot {
 }
 export type DriverCommand =
 	| { type: "rate"; rate: number }
-	| { type: "play"; selection?: Selection; offset?: number }
+	| { type: "play"; selection?: Selection; offset?: number; explicitRequest?: true }
 	| { type: "pause" | "stop" | "next" | "previous" }
 	| { type: "seek"; position: number }
 	| { type: "queue"; selection: Selection }
