@@ -46,8 +46,9 @@ const controls = {
 	cmd: oneOf(...buttons),
 	query: opt(str({ min: 1, max: 100 })),
 };
+const edits = ["inspect", "replace", "append", "insertNext", "remove", "move", "clear", "start"] as const;
 const queue = {
-	cmd: oneOf("inspect", "replace", "append", "insertNext", "remove", "move", "clear", "start"),
+	cmd: oneOf(...edits),
 	...page,
 	ids: opt(arr(handle, { min: 1, max: 100 })),
 	position: opt(offset),
@@ -62,6 +63,7 @@ export const PlayerTool = obj({
 	time: opt(str({ min: 1, max: 64 })),
 });
 export const Queue = obj(queue);
+export const QueueTool = obj({ ...queue, cmd: oneOf(...edits, "replaceAndStart") });
 export const Request = union([obj({ cmd: lit("search"), search: Search }), Queue]);
 export type Request = Static<typeof Request>;
 export const Command = union([Control, Request]);
@@ -135,8 +137,15 @@ export const MusicReceiverV3 = music.remote(
 	},
 	{ linger: false },
 );
-export const MusicReceiver = evolve(MusicReceiverV3, (e) =>
+export const MusicReceiverV4 = evolve(MusicReceiverV3, (e) =>
 	e.addMethod("receive", obj({ id: handle }), union([nul(), obj({ command: Command, requested: bool() })])),
+);
+export const MusicReceiver = evolve(MusicReceiverV4, (e) =>
+	e.addMethod(
+		"deliver",
+		obj({ id: handle }),
+		union([nul(), obj({ command: Command, requested: bool(), atomic: bool() })]),
+	),
 );
 export const MusicSenderV1 = music.remote("library-sender", {
 	version: 1,
@@ -150,10 +159,14 @@ export const MusicSenderV1 = music.remote("library-sender", {
 	},
 });
 
-export const MusicSender = evolve(MusicSenderV1, (e) =>
+export const MusicSenderV2 = evolve(MusicSenderV1, (e) =>
 	e
 		.addMethod("play", obj({ by: PersonId, query: str({ min: 1, max: 100 }) }), union([bool(), nul()]))
 		.addMethod("start", obj({ by: PersonId, command: Queue }), Reply),
+);
+
+export const MusicSender = evolve(MusicSenderV2, (e) =>
+	e.addMethod("replaceAndStart", obj({ by: PersonId, revision, ids: arr(handle, { min: 1, max: 100 }) }), Reply),
 );
 
 export const ACCESS_TOOL = "music_access";

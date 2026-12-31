@@ -166,6 +166,17 @@ test(
 			});
 			assert(await receiver.reply({ id: next, value: true }, c));
 			assert.equal(await mismatch, true);
+			assert.deepEqual(
+				await worker.root(
+					async (root) =>
+						(await root.get(MusicSender, { conversation: "1" })).replaceAndStart(
+							{ by: crypto.randomUUID(), ids: [crypto.randomUUID()], revision: 1 },
+							root,
+						),
+					ctx,
+				),
+				{ error: "unavailable" },
+			);
 			const pi = (await thingsStore(server.host, ctx)).pi;
 			const { workspace } = await server.host.root(
 				async (root) =>
@@ -285,7 +296,7 @@ async function selectionRun(t, agent) {
 				callAnswer("speech_music", { cmd: "pause" }),
 				callAnswer("speech_music", { cmd: "play", query: "Synthetic" }),
 				callAnswer("codemode", {
-					code: `const found=await tools.music__search({text:"aura",sort:"title"}); const edited=await tools.music__queue({cmd:"replace",ids:found.entries.map(e=>e.id).reverse()});await tools.music__queue({cmd:"start",position:0,revision:edited.revision});return await tools.music__queue({cmd:"inspect"})`,
+					code: `const found=await tools.music__search({text:"aura",sort:"title"}); const edited=await tools.music__queue({cmd:"replace",ids:found.entries.map(e=>e.id).reverse()});await tools.music__queue({cmd:"start",position:0,revision:edited.revision});await tools.music__queue({cmd:"replaceAndStart",ids:found.entries.map(e=>e.id),revision:edited.revision});return await tools.music__queue({cmd:"inspect"})`,
 				}),
 				"done",
 			],
@@ -344,6 +355,7 @@ async function selectionRun(t, agent) {
 			[{ cmd: "search", search: { text: "aura", sort: "title" } }, page],
 			[{ cmd: "replace", ids: page.entries.map((e) => e.id).reverse() }, state],
 			[{ cmd: "start", position: 0, revision: state.revision }, state],
+			...(agent ? [] : [[{ cmd: "replace", ids: page.entries.map((e) => e.id), revision: state.revision }, state]]),
 			[
 				{ cmd: "inspect" },
 				{
@@ -359,10 +371,17 @@ async function selectionRun(t, agent) {
 			for (let i = 0; i < 100 && receiver.pending.value === last; i++) await new Promise((r) => setTimeout(r, 50));
 			assert.notEqual(receiver.pending.value, last, JSON.stringify(command));
 			last = receiver.pending.value;
-			assert.deepEqual(await receiver.receive({ id: last }, c), {
+			const atomic = command.cmd === "replace" && command.revision !== undefined;
+			if (atomic) {
+				assert.equal(await receiver.receive({ id: last }, c), null);
+				assert.equal(await receiver.take({ id: last }, c), null);
+			}
+			assert.deepEqual(await receiver.deliver({ id: last }, c), {
 				command,
-				requested: !agent && command.cmd === "start",
+				requested: !agent && (atomic || command.cmd === "start"),
+				atomic,
 			});
+			assert.equal(await receiver.deliver({ id: last }, c), null);
 			assert.equal(await receiver.reply({ id: last, value: response }, c), true);
 		}
 		assert.deepEqual(server.errors, withoutDebug);

@@ -558,6 +558,7 @@ export class Player {
 	#change = () => {
 		this.#releaseSessionAudio();
 		const snapshot = this.#driver?.snapshot();
+		if (snapshot?.id && snapshot.id === this.#staging) return;
 		const window = this.#window;
 		if (this.#startingFrom && this.sharedState?.phase === "playing") this.#startingFrom = undefined;
 		if (this.#switch && !this.#originValid(this.#switch)) this.#discardSwitch();
@@ -864,10 +865,14 @@ export class Player {
 			...(this.waitingForOutput ? { waitingForOutput: true } : {}),
 		};
 	}
-	control = (command: Command, requested = false): Result => {
+	control = (command: Command, requested = false, atomic = false): Result => {
 		if (this.library?.named) return { error: "unavailable" };
 		diag(`music.access.take.${command.cmd}`);
-		const result = this.#execute(command, true, requested);
+		const result = atomic
+			? requested && command.cmd === "replace" && command.revision !== undefined && command.ids
+				? this.#replaceAndStart(command.ids, command.revision, requested)
+				: ({ error: "invalid" } as const)
+			: this.#execute(command, true, requested);
 		diag("error" in result ? "music.access.reply.rejected" : "music.access.reply.accepted");
 		return result;
 	};
@@ -1036,7 +1041,10 @@ export class Player {
 						}
 						return choice;
 					}
-					if (!this.playOnly(choice.track, authorized, requested)) return unavailable;
+					if (authorized) {
+						const result = this.#replaceAndStart([choice.track.id], this.queue.revision, requested);
+						if ("error" in result) return result;
+					} else if (!this.playOnly(choice.track)) return unavailable;
 				} else if (!this.#start(authorized)) return unavailable;
 				break;
 			}
@@ -1106,12 +1114,75 @@ export class Player {
 	async playLibrary(track: Track) {
 		return (await this.#check(track)) && this.playOnly(track);
 	}
-	playOnly(track: Track, authorized = false, requested = false) {
+	#staging?: string;
+	#replaceAndStart(ids: string[], revision: number, requested: boolean): Result {
+		const unavailable = { error: "unavailable" } as const;
+		const tracks = this.library?.tracks;
+		const driver = this.#driver;
+		if (!driver || !tracks || !this.available || this.listener || this.#staging || this.#binding?.unverified)
+			return unavailable;
+		if (this.queue.revision !== revision) return { error: "stale" };
+		const draft = new Queue();
+		const edit = { cmd: "replace", ids } as const;
+		const error = draft.edit(edit, tracks);
+		if (error) return { error };
+		const first = draft.entries[0];
+		if (!this.#canStart(first)) return unavailable;
+		const route = driver.preparedRoute?.();
+		if (route && first.file && route !== (selectedFiles.has(first) ? "blob" : "range")) return unavailable;
+		if (!this.#window || typeof document === "undefined" || document.visibilityState === "visible") {
+			if ("error" in this.execute({ ...edit, revision }) || !this.select(0, true, requested)) return unavailable;
+			return this.queueState();
+		}
+		const current = this.#active;
+		if (!first.file || !requested || !current?.id || !current.prepared || current.phase !== "playing")
+			return unavailable;
+		draft.cue(0);
+		const epoch = this.#cueEpoch;
+		const candidate = new WindowedQueue(draft, this.#permission, this.playable);
+		// The driver can publish the new occurrence synchronously. Do not treat it as Next.
+		this.#staging = candidate.id;
+		let accepted = false;
+		try {
+			accepted = driver.dispatch({
+				type: "switch",
+				from: current.id,
+				selection: candidate.selection(),
+				explicitRequest: true,
+			});
+		} finally {
+			this.#staging = undefined;
+			if (driver.snapshot().id !== candidate.id) candidate.close();
+		}
+		if (driver.snapshot().id !== candidate.id) {
+			if (this.#window && !driver.snapshot().id) this.#change();
+			return unavailable;
+		}
+		if (
+			driver !== this.#driver ||
+			this.#window?.id !== current.id ||
+			this.#cueEpoch !== epoch ||
+			!this.available ||
+			this.queue.edit({ ...edit, revision }, tracks)
+		) {
+			candidate.close();
+			driver.dispatch({ type: "stop" });
+			return unavailable;
+		}
+		this.#reset(false);
+		this.queue.cue(0);
+		this.#seconds = 0;
+		this.#window = candidate;
+		this.#agent = true;
+		this.#change();
+		return accepted ? this.queueState() : unavailable;
+	}
+	playOnly(track: Track) {
 		return (
 			!!this.#driver &&
 			this.#canStart(track) &&
 			!("error" in this.execute({ cmd: "replace", ids: [track.id] })) &&
-			this.select(0, authorized, requested)
+			this.select(0)
 		);
 	}
 	play = () => {

@@ -40,6 +40,7 @@ export interface Snapshot {
 	gain?: number;
 }
 export type DriverCommand =
+	| { type: "switch"; from: string; selection: Selection; explicitRequest: true }
 	| { type: "rate"; rate: number }
 	| { type: "play"; selection?: Selection; offset?: number; explicitRequest?: true }
 	| { type: "pause" | "stop" | "next" | "previous" }

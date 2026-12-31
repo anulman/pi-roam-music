@@ -19,7 +19,7 @@ Use the matching Audio revision below. See [Libraries in Settings](LIBRARY-SETTI
 Music requires [Pi Roam Audio](https://github.com/anulman/pi-roam-audio) for all playback, including local files. Stop Voice before changing plugins. In Pi Roam 1.12, choose **Plugins → Add plugin**. Install and enable Audio first, then optional Voice, then Music. Remove in reverse order, one at a time. Reload all pages and ensure workers use matching contracts. Replace `FULL_COMMIT_SHA` with the exact Music commit you reviewed.
 
 ```text
-https://github.com/anulman/pi-roam-audio@606113dd5dc2703a41846137fb615f4e99363089
+https://github.com/anulman/pi-roam-audio@704584dee4007f264ae1009599e967ddd84e51f8
 https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA
 ```
 
@@ -30,7 +30,7 @@ If an administrator makes Music required, Roam also requires Audio. Install Audi
 Voice is optional. With no Voice or with stock Voice, use **Play**. For shared playback and speech ducking, install the matching [Voice build](https://github.com/anulman/pi-roam-voice) instead of stock Voice:
 
 ```text
-https://github.com/anulman/pi-roam-voice@dca291443e4debaa57ae560137056b1334e0dc68
+https://github.com/anulman/pi-roam-voice@d737dafb589db63af253861d014d691ce14cc78a
 ```
 
 Developers who need a different player can [pair a custom driver in a private build](./LOCAL-DRIVER.md). Stock Music does not accept arbitrary local plugins.
@@ -59,6 +59,10 @@ Music asks Audio about the current browser and source. **Play library from start
 When connecting to Plex with Audio available, Music prefers a playable lossless version of the same track using Plex’s format labels. Otherwise it uses Plex order among playable versions. No extra downloads are made to compare them. Search and explicit queues keep separate files separate.
 
 **While Pi is in the background:** a fresh authorized Play, Resume or queue Start can use a running shared route. The player can continue to the next track at the natural end. A suspended shared clock pauses playback but retains the selection, position and controls. The clock returning alone never starts music. A delivered native Play can arrive before or after the clock runs again. Stop, loss of permission or an interruption can end the route. Browsers and operating systems decide which actions reach Audio, especially on locked devices.
+
+**Changing a playing track by request:** For a new album or ordered list, search, inspect the queue revision, then use `replaceAndStart` with that revision and the ordered IDs. Only an explicit playback request should use this command. Ordinary `replace` stops playback without starting anything. A later `start` is independent and can be denied in the background.
+
+A fresh request for a title or album can switch tracks on the same active, owned Voice output. This works with personal Dropbox ranges or directly selected files on their existing route. Bring Pi to the foreground for sources that need a separate download or format check before playback. If Audio cannot verify the running player, it declines the switch. After handoff the browser or source can still fail; Music does not retry or restart the previous track.
 
 ## Voice playback
 

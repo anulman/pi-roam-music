@@ -301,9 +301,10 @@ export default defineFacet((host, self) => {
 				reply: async ({ id, value }) => receiver?.reply(id, value) ?? false,
 				take: async ({ id }) => receiver?.take(id) ?? null,
 				receive: async ({ id }) => receiver?.receive(id) ?? null,
+				deliver: async ({ id }) => receiver?.deliver(id) ?? null,
 			};
 		},
-		{ admit: personalChat, accepts: { 3: {} } },
+		{ admit: personalChat, accepts: { 3: {}, 4: {} } },
 	);
 	host.serve(
 		MusicSender,
@@ -315,10 +316,12 @@ export default defineFacet((host, self) => {
 				select: ({ query }, ctx) => players.select(destination, query, ctx.abortSignal),
 				play: ({ query, by }, ctx) => players.select(destination, query, ctx.abortSignal, requested(by)),
 				start: ({ command, by }, ctx) => players.request(destination, command, ctx.abortSignal, requested(by)),
+				replaceAndStart: ({ ids, revision, by }, ctx) =>
+					players.request(destination, { cmd: "replace", ids, revision }, ctx.abortSignal, requested(by), true),
 			};
 		},
 		{
-			accepts: { 1: {} },
+			accepts: { 1: {}, 2: {} },
 			admit: (_params, who) =>
 				constant(who.kind === "worker" ? allow({ session: who.session }) : deny("Session workers only")),
 		},

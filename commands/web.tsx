@@ -374,7 +374,7 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 				readyTimeout: 4000,
 			});
 			try {
-				return await ref.receive({ id: pending }, ctx);
+				return await ref.deliver({ id: pending }, ctx);
 			} finally {
 				ref.release();
 			}
@@ -385,7 +385,7 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 				setNote("Command expired.");
 				return;
 			}
-			const { command, requested } = result.value;
+			const { command, requested, atomic } = result.value;
 			if (!checkValue(Control, command)) {
 				const reply =
 					command.cmd === "play" && command.query?.trim() ? control(command, requested) : { error: "unavailable" };
@@ -399,7 +399,7 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 				void overlap((ctx) => active.reply({ id: pending, value: accepted }, ctx));
 				return;
 			}
-			const value = browserReply(command as Request, control(command, requested));
+			const value = browserReply(command as Request, control(command, requested, atomic));
 			void overlap((ctx) => active.reply({ id: pending, value }, ctx));
 		});
 		return () => stop.abort();

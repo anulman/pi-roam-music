@@ -41,8 +41,8 @@ import {
 	LOCAL_TOOL,
 	MusicSender,
 	PlayerTool,
-	Queue,
 	QueueResult,
+	QueueTool,
 	Search,
 	SearchResult,
 } from "./contract.ts";
@@ -359,16 +359,31 @@ export default defineFacet((host, facet) => {
 			name: "music__queue",
 			scope: "main",
 			description:
-				"Inspect a page (offset, limit), replace/append/insertNext with ordered ids (1–100). Edits never start playback. Supply revision when editing an inspected queue to protect intervening changes. Use latest revision to remove(position), move(position,to), clear or start(optional position; default 0). All positions zero-based. On stale inspect again. Do not retry unconfirmed edits. If waitingForOutput, music is waiting for system audio. Do not restart it. If needsTap, tell the person to bring Pi to the foreground and tap Play on the loaded track. Never retry or rebuild the queue to unlock audio. Loading is not proof of playback.",
-			parameters: Queue,
+				"Inspect a page (offset, limit), replace/append/insertNext with ordered ids (1–100). Edits never start playback. For an explicit request to play an album or new list, search in order, inspect for the current revision, then use replaceAndStart with that revision and ordered ids once. This starts at position 0. Never split that request into replace then start: replacement stops the current track and a separate background start may be denied. Never use replaceAndStart for queue edits alone. Supply revision when editing an inspected queue to protect intervening changes. Use latest revision to remove(position), move(position,to), clear or start(optional position; default 0). All positions zero-based. On stale inspect again. Do not retry unconfirmed edits. If waitingForOutput, music is waiting for system audio. Do not restart it. If needsTap, tell the person to bring Pi to the foreground and tap Play on the loaded track. Never retry or rebuild the queue to unlock audio. Loading is not proof of playback.",
+			parameters: QueueTool,
 			structuredOutputSchema: QueueResult,
 			replay: "unsafe",
 			execute: async (command, api, context) => {
 				const conversation = conversationKey(api.conversationId);
-				const by = command.cmd === "start" ? await selectionAuthor(api, context) : undefined;
+				const by =
+					command.cmd === "start" || command.cmd === "replaceAndStart"
+						? await selectionAuthor(api, context)
+						: undefined;
 				const value = await chord(async (ctx) => {
 					const sender = await ctx.get(MusicSender, { conversation });
-					return by ? sender.start({ command, by }, ctx) : sender.request(command, ctx);
+					if (command.cmd === "replaceAndStart") {
+						const { ids, revision, position, offset, limit, to } = command;
+						if (
+							!ids?.length ||
+							revision === undefined ||
+							[position, offset, limit, to].some((x) => x !== undefined)
+						)
+							return { error: "invalid" } as const;
+						if (!by) return { error: "unavailable" } as const;
+						return sender.replaceAndStart({ by, ids, revision }, ctx);
+					}
+					const edit = { ...command, cmd: command.cmd };
+					return by ? sender.start({ command: edit, by }, ctx) : sender.request(edit, ctx);
 				}, context);
 				if ("facets" in value) return answered({ error: "invalid" });
 				return answered(value);
