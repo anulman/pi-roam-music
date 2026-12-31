@@ -3,12 +3,13 @@ import type { Command, Reply } from "./commands/contract.ts";
 import type { JukeView } from "./commands/jukebox.ts";
 import { destination } from "./commands/seek.ts";
 import { diag } from "./diagnostics.ts";
-import { discover, filterTracks } from "./discovery.ts";
+import { discover } from "./discovery.ts";
 import type { Driver, Snapshot } from "./driver-contract.ts";
 import { SpeechPolicy } from "./duck.ts";
 import { type Listening, Pairings, type ReturnCue, sameCue, selection, unchanged } from "./jukebox-client.ts";
 import { limit, selectedFiles, trackMime } from "./local.ts";
 import type { Action } from "./origin.ts";
+import { resolveQuery } from "./play-query.ts";
 import type { Library, Track } from "./provider.ts";
 import { Expired } from "./providers/cloud/dropbox.ts";
 import { Queue } from "./queue.ts";
@@ -1019,14 +1020,23 @@ export class Player {
 				if (query !== undefined) {
 					const text = query.trim().toLowerCase();
 					if (!text || text.length > 100) return { error: "invalid" };
-					const exact = tracks.filter((t) => t.title.toLowerCase() === text);
-					const matches = exact.length
-						? exact
-						: filterTracks(tracks, { text }).filter((t) =>
-								[t.title, t.filename].some((label) => label?.toLowerCase().includes(text)),
-							);
-					if (matches.length !== 1) return { error: matches.length ? "ambiguous" : "no_match" };
-					if (!this.playOnly(matches[0], authorized)) return unavailable;
+					const prepared = this.#driver?.preparedRoute?.();
+					let reason = "";
+					const choice = resolveQuery(tracks, text, (track) => {
+						reason =
+							prepared && track.file && prepared !== (selectedFiles.has(track) ? "blob" : "range")
+								? "Stop Voice before switching between files and streaming."
+								: this.#unsupported(track);
+						return !reason;
+					});
+					if ("error" in choice) {
+						if (choice.error === "unavailable") {
+							this.#formatError = reason;
+							this.#notify();
+						}
+						return choice;
+					}
+					if (!this.playOnly(choice.track, authorized)) return unavailable;
 				} else if (!this.#start(authorized)) return unavailable;
 				break;
 			}

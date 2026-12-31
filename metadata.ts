@@ -24,6 +24,12 @@ export function fileType(input: unknown) {
 	return typeof input === "string" && /^[a-z0-9]{1,12}$/i.test(input) ? input.toLowerCase() : undefined;
 }
 
+// The search index flattens and truncates parent names. Never use it to infer file identity.
+const stems = new WeakMap<object, string>();
+export function siblingStem(track: Track) {
+	return stems.get(track.file ?? track.load);
+}
+
 const folders = new WeakMap<object, string>();
 function relativeFolders(relative?: string) {
 	if (!relative || /^(?:[a-z]+:|[\\/~])/i.test(relative) || relative.includes("\\")) return [];
@@ -34,6 +40,16 @@ function relativeFolders(relative?: string) {
 
 export function withFolders<T extends Track>(track: T, relative?: string): T {
 	const parts = relativeFolders(relative);
+	if (
+		parts.length &&
+		track.filename &&
+		relative &&
+		relative.length <= 4096 &&
+		relative.endsWith(`/${track.filename}`) &&
+		track.filename.includes(".")
+	) {
+		stems.set(track.file ?? track.load, relative.slice(0, relative.lastIndexOf(".")));
+	}
 	if (parts.length > 1) folders.set(track.file ?? track.load, parts.slice(-16, -1).join(" "));
 	return track;
 }
