@@ -27,7 +27,25 @@ export const SavedQueue = obj({ queue: arr(track, { max: 100 }), index: offset, 
 export type SavedQueue = Static<typeof SavedQueue>;
 export type SharedTrack = Static<typeof track>;
 const version = { lease: id, seq: counter, revision: counter, epoch: counter };
+export const sharePage = 256 * 1024;
+const recording = {
+	key: id,
+	insertedAt: counter,
+	size: int({ min: 1, max: Number.MAX_SAFE_INTEGER }),
+	type: str({ pattern: "^flac$", max: 4 }),
+};
+const share = obj({ ...recording, id, expires: counter, mine: bool() });
+export type JukeShare = Static<typeof share>;
+const publish = obj({ ...recording, guard: id, revision: counter, nonce: id });
+export type Publish = Static<typeof publish>;
+const page = { id, start: counter, count: int({ min: 1, max: sharePage }) };
+const demand = obj({ ...page, request: id });
+export type Demand = Static<typeof demand>;
+const transfer = obj({ ...page, write: bool(), request: opt(id) });
+export type Transfer = Static<typeof transfer>;
 const view = obj({
+	share: opt(share),
+	shareNonce: opt(id),
 	...version,
 	guard: id,
 	admin: bool(),
@@ -76,12 +94,15 @@ export type JukeCommand = Static<typeof command>;
 export const Jukebox = music.remote(
 	"jukebox",
 	{
-		version: 1,
+		version: 2,
 		params: { session: SessionId, tab: id },
 		hostAddress: () => Server(),
 		admission: obj({}),
-		state: { view },
+		state: { view, demand: arr(demand, { max: 4 }) },
 		methods: {
+			share: method(publish, str({ max: 36 })),
+			unshare: method(obj({ id }), bool()),
+			transfer: method(transfer, str({ max: 128 })),
 			time: method(obj({}), counter),
 			act: method(command, bool()),
 		},
