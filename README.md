@@ -19,7 +19,7 @@ Use the matching Audio revision below. See [Libraries in Settings](LIBRARY-SETTI
 Music requires [Pi Roam Audio](https://github.com/anulman/pi-roam-audio) for all playback, including local files. Stop Voice before changing plugins. In Pi Roam 1.12, choose **Plugins → Add plugin**. Install and enable Audio first, then optional Voice, then Music. Remove in reverse order, one at a time. Reload all pages and ensure workers use matching contracts. Replace `FULL_COMMIT_SHA` with the exact Music commit you reviewed.
 
 ```text
-https://github.com/anulman/pi-roam-audio@da183adb9de6a9354b47c19e33d5d6eb9491e27c
+https://github.com/anulman/pi-roam-audio@66b5d9dcab5ddfe99d73d0a801fc246682e1b621
 https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA
 ```
 
@@ -30,7 +30,7 @@ If an administrator makes Music required, Roam also requires Audio. Install Audi
 Voice is optional. With no Voice or with stock Voice, use **Play**. For shared playback and speech ducking, install the matching [Voice build](https://github.com/anulman/pi-roam-voice) instead of stock Voice:
 
 ```text
-https://github.com/anulman/pi-roam-voice@a1dcbbc684e9c9f502b31c2ea78177bd5358e686
+https://github.com/anulman/pi-roam-voice@b2d0a6f02574f1e87e12329c67d32cc0af611eae
 ```
 
 Developers who need a different player can [pair a custom driver in a private build](./LOCAL-DRIVER.md). Stock Music does not accept arbitrary local plugins.
