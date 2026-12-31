@@ -427,3 +427,25 @@ test("late probe rejection cannot overwrite the replacement session error", asyn
 	await new Promise((resolve) => setImmediate(resolve));
 	assert.equal(player.errorFor(session, view), "Current access lost");
 });
+
+test("revoke during a pending probe cannot leave an alert on the next recording", async () => {
+	const { player, driver, out } = fixture();
+	Object.assign(driver, { supports: () => true, acceptsWave: () => false });
+	const wav = { ...view, share: { ...share, type: "wav" } };
+	const pending = Promise.withResolvers<string>();
+	assert(player.join(session, wav));
+	const old = player.candidate!;
+	player.follow(old, wav, 0, () => pending.promise);
+	player.follow(old, { ...wav, share: undefined }, 0);
+	const next = {
+		...view,
+		queue: [{ ...row, insertedAt: 2 }],
+		share: { ...share, id: crypto.randomUUID(), insertedAt: 2, type: "mp3" },
+	};
+	pending.resolve(path());
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(player.errorFor(session, next), "");
+	assert.match(player.relayIssue(next), /can’t stream/);
+	assert(!player.listener && !player.candidate);
+	assert(!out.commands.some((c) => c.type === "play"));
+});

@@ -388,8 +388,6 @@ export class Player {
 						error instanceof UnsupportedWave
 							? "This WAV profile isn’t supported. Pair a local recording or use standard PCM WAV."
 							: "Could not open that recording. Check the file or pairing.",
-						undefined,
-						target.relay?.track.id,
 					);
 				},
 			);
@@ -456,7 +454,8 @@ export class Player {
 			},
 		});
 	}
-	leave(listener: Listening, message = "", resume?: ReturnCue, share?: string): undefined {
+	leave(listener: Listening, message = "", resume?: ReturnCue): undefined {
+		const share = listener === this.listener && this.#shared ? undefined : listener.relay?.track.id;
 		if (this.#switch?.target === listener) this.#discardSwitch();
 		else if (this.listener === listener) {
 			this.#reset();
