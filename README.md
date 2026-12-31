@@ -19,7 +19,7 @@ Use the matching Audio revision below. See [Libraries in Settings](LIBRARY-SETTI
 Music requires [Pi Roam Audio](https://github.com/anulman/pi-roam-audio) for all playback, including local files. Stop Voice before changing plugins. In Pi Roam 1.12, choose **Plugins → Add plugin**. Install and enable Audio first, then optional Voice, then Music. Remove in reverse order, one at a time. Reload all pages and ensure workers use matching contracts. Replace `FULL_COMMIT_SHA` with the exact Music commit you reviewed.
 
 ```text
-https://github.com/anulman/pi-roam-audio@704584dee4007f264ae1009599e967ddd84e51f8
+https://github.com/anulman/pi-roam-audio@da183adb9de6a9354b47c19e33d5d6eb9491e27c
 https://github.com/anulman/pi-roam-music@FULL_COMMIT_SHA
 ```
 
@@ -30,7 +30,7 @@ If an administrator makes Music required, Roam also requires Audio. Install Audi
 Voice is optional. With no Voice or with stock Voice, use **Play**. For shared playback and speech ducking, install the matching [Voice build](https://github.com/anulman/pi-roam-voice) instead of stock Voice:
 
 ```text
-https://github.com/anulman/pi-roam-voice@d737dafb589db63af253861d014d691ce14cc78a
+https://github.com/anulman/pi-roam-voice@a1dcbbc684e9c9f502b31c2ea78177bd5358e686
 ```
 
 Developers who need a different player can [pair a custom driver in a private build](./LOCAL-DRIVER.md). Stock Music does not accept arbitrary local plugins.
@@ -66,7 +66,13 @@ A fresh request for a title or album can switch tracks on the same active, owned
 
 ## Voice playback
 
-With matching builds, **Start Voice** prepares shared audio automatically. Music never opens a microphone. Audio may play a short silent primer and, while Voice is active in the background without music, loop a silent MP3 even without a connected library. Preparation never starts a music queue. Previous Off choices for preparation and speech ducking no longer apply.
+With matching builds, **Start Voice** prepares shared audio automatically. Music never opens a microphone. Audio may play a short silent primer. While Voice is active and the page is hidden or its visibility is unknown, the same player can loop a silent MP3 after the last track, or while music is paused or stopped. A queued next track takes priority. Loading or stalled music keeps the player. Preparation never starts a music queue. Previous Off choices for preparation and speech ducking no longer apply.
+
+Pausing before or after hiding the page keeps the song, position and owned media controls. Audio may release the stream, so Play can take longer or fail if the source is unavailable. A device may show playback or an advancing clock for silence, refuse the loop or withhold lock-screen controls. Stop **Voice** to end background silence. Returning to the foreground does not resume paused music.
+
+**A lock-screen Pause can start music.** While the silent MP3 is actually playing for a paused song, either Play or Pause delivered through the owned media controls resumes that song. A system-generated Pause can do this without a button press. If the system has already paused or interrupted the player, Pause won’t resume it. Pause in Music or chat never acts as Play.
+
+Stopping Voice ends the loop but leaves a paused song ready to resume. If your device offers **Stop** in its media controls, using it during private playback forgets the current song and position, not the queue, library or grants. **Clear queue** also removes the queue entries. Neither action stops Voice. If queue storage reports a failed save, an older selection may return on reload. It won't play automatically.
 
 Music uses the two speech flags in `badlogic.voice/activity` v1. On a shared route Audio targets 20% gain while either speaker is active and restores normal gain after both are quiet for 350 ms. Activity carries no audio or text. Voice activity never sends Talk, Play or Resume.
 
@@ -212,4 +218,4 @@ Music works without PlugDebug. When PlugDebug is absent, Pi Roam reports the opt
 
 For authorized Dropbox playback, `music.range.current-*`, `prefetch-*` and `warm-*` distinguish direct active-track reads, same-track decoded lookahead and adjacent head warming. `request` is an authorized fetch attempt, `response` a successful HTTP response, `body` entry into body consumption after header checks, and `validated` the complete, exact range. `abort` and `failed` are distinct. These first-occurrence codes repeat at most once per three minutes. `music.more.validated` reports repeated non-warm completions at most once per 30 seconds. No metadata scans, range values, filenames, headers or credentials are included. Read promptly: PlugDebug returns the most recent 96 events and may omit earlier markers.
 
-**Microphone privacy warning:** Headset mute and unmute both work without confirmation in Voice. A system reset can also unmute the microphone and transmit audio without a button press. Stop Voice before sensitive conversations. This experiment is not safe to rely on for privacy. The evidence comes from synthetic tests only. Do not use it with a real microphone.
+**Microphone privacy warning:** If Voice was headset-muted when Music handed the player to silence, tap **Unmute** in Voice. This also applies when silence starts with unknown page visibility. Outside these cases, including ordinary hidden idle startup or a separate later headset mute, a system reset can still mimic a headset press and transmit without a button press. Stop Voice before sensitive conversations. This experiment is not safe to rely on for privacy. The evidence comes from synthetic tests only. Do not use it with a real microphone.
