@@ -39,7 +39,11 @@ export function serveShares(host: FacetHost<PiRoamPrincipal>, self: FacetSelf) {
 	const references = host.references(Jukebox);
 	host.serve(Access, ({ session, person, signIn }, live) => {
 		const member = live.get(Membership, { session, caller: callerKeyOf({ kind: "person", person }) }).rights;
-		const rows = live.list("logins", [[live.get(SignIns, {}).rows.ofPersonByLastUse, { person }]]).value;
+		const rows = live.liveQuery(
+			live.get(SignIns, {}).rows.ofPersonByLastUse,
+			{ person },
+			{ first: Number.MAX_SAFE_INTEGER },
+		);
 		const rights = live.derive([member, rows], ([m, logins]) => ({
 			read: m.read && logins.rows.some((row) => row.signIn === signIn),
 			participant: m.participant,

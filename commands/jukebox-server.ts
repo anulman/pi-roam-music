@@ -25,11 +25,11 @@ import {
 import { connect, Route } from "./session-output.ts";
 import { SessionQueue } from "./session-queue.ts";
 import type { SessionStore } from "./session-store.ts";
+import { Membership, serveShares } from "./share-server.ts";
 import type { Sessions } from "./transport.ts";
 
 const now = () => Math.floor(performance.now());
 
-import { Membership, serveShares } from "./share-server.ts";
 export class Room {
 	readonly queue: SessionQueue;
 	readonly listeners = new Set<() => void>();
