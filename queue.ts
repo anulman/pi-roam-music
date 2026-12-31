@@ -64,6 +64,10 @@ export class Queue {
 	invalidate() {
 		this.#revision++;
 	}
+	uncue() {
+		this.#current = -1;
+		this.invalidate();
+	}
 	cue(position: number) {
 		if (!Number.isInteger(position) || !this.#entries[position]) return false;
 		this.#current = position;

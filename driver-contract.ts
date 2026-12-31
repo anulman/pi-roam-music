@@ -63,6 +63,7 @@ export type DriverEventName =
 	| "suspend"
 	| "ended"
 	| "stop"
+	| "native-stop"
 	| "seeking"
 	| "seeked"
 	| "error"

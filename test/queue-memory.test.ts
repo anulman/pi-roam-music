@@ -240,3 +240,56 @@ test("seek storms keep every UI update but save leading, trailing and boundary p
 	await tick(3000);
 	assert.equal(writes.length, count);
 });
+
+test("only native Stop of the current private occurrence forgets the saved cue, not the queue", async () => {
+	const p = new Player();
+	const out = bind(p);
+	const writes: SavedQueue[] = [];
+	const tracks = ["A", "B", "C"].map(make);
+	const library = { remembered: true, name: "fixture", tracks };
+	p.connect("owner", library, 0, {
+		initial: saved,
+		async write(value) {
+			writes.push(value);
+			return true;
+		},
+	});
+	p.play();
+	const old = out.snapshot();
+	p.pause();
+	out.dispatch({ type: "stop" });
+	assert.equal(p.phase, "paused");
+	assert.equal(p.position, 36);
+	assert.equal(p.queue.current, 2);
+	p.play();
+	p.pause();
+	const current = out.snapshot();
+	assert(current.id && old.id !== current.id);
+	const stop = (detail: typeof old) => out.dispatchEvent(new CustomEvent("native-stop", { detail }));
+	stop(old);
+	assert.equal(p.phase, "paused");
+	assert.equal(p.position, 36);
+	const revision = p.queue.revision;
+	stop(current);
+	out.dispatch({ type: "stop" });
+	await new Promise((r) => setImmediate(r));
+	assert.equal(p.library, library);
+	assert.equal(p.phase, "idle");
+	assert.equal(p.queue.current, -1);
+	assert.equal(p.position, 0);
+	assert(!p.track);
+	assert(!p.hasPlayback);
+	assert.notEqual(p.queue.revision, revision);
+	assert.deepEqual(p.execute({ cmd: "resume" }), { error: "unavailable" });
+	assert.deepEqual(writes.at(-1), { items: saved.items, cue: -1, seconds: 0 });
+	const reload = new Player();
+	reload.connect("owner", library, 0, {
+		initial: writes.at(-1),
+		async write() {
+			return true;
+		},
+	});
+	assert.equal(reload.queue.entries.length, 4);
+	assert(!reload.track);
+	assert.equal(reload.phase, "idle");
+});

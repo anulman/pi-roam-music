@@ -536,6 +536,18 @@ export class Player {
 		driver.signal.addEventListener("abort", end, { once: true, signal: grant.signal });
 		driver.addEventListener("change", this.#change, { signal: grant.signal });
 		driver.addEventListener(
+			"native-stop",
+			({ detail }) => {
+				if (!detail?.id || this.listener || driver !== this.#driver || this.#active?.id !== detail.id) return;
+				this.queue.uncue();
+				this.#seconds = 0;
+				this.#reset(false);
+				this.checkpoint();
+				this.#notify();
+			},
+			{ signal: grant.signal },
+		);
+		driver.addEventListener(
 			"seeking",
 			() => {
 				this.#cueEpoch++;
