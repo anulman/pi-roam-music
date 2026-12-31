@@ -205,7 +205,7 @@ test("Music sources, chat consent and player in Roam", { timeout: 180000 }, asyn
 			await b.click("[data-music-toggle]");
 			await wait(`!document.querySelector('[data-music-popup]')`);
 			await b.evaluate(
-				`(()=>{const url=new URL(location.href);url.searchParams.set('modal','pi.chrome.me/music');history.pushState({},'',url);dispatchEvent(new PopStateEvent('popstate'));})()`,
+				`(()=>{history.pushState({},'',${JSON.stringify(path)});dispatchEvent(new PopStateEvent('popstate'));})()`,
 			);
 			await wait(`document.querySelector('[data-music]')`);
 		};
