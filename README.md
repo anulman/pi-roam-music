@@ -42,8 +42,8 @@ These are source expressions for the new release, **not a publication announceme
 
 | Plugin | npm source | Git alternative for this build |
 | --- | --- | --- |
-| Audio | `npm:pi-roam-audio@^0.10.0` | `https://github.com/anulman/pi-roam-audio@167c3a84130a127f7d0ef6955adaeb3e7fe18ede` |
-| Voice (optional) | None | `https://github.com/anulman/pi-roam-voice@300036db3a94f8f7339dbe425f1085c8df842d58` |
+| Audio | `npm:pi-roam-audio@^0.10.0` | `https://github.com/anulman/pi-roam-audio@deca06d73c538bb9718dcd39d530d0f59107c11f` |
+| Voice (optional) | None | `https://github.com/anulman/pi-roam-voice@33ab9faf376a7246dff14fba5a1ce401edb202f8` |
 | Music | `npm:pi-roam-music@^0.18.0` | Full Music commit from the same release |
 | Devices (optional) | `npm:pi-roam-devices@^0.1.1` | See [controls below](#which-controls-work-on-my-pi) |
 
