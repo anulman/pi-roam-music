@@ -101,7 +101,7 @@ export function DropboxSetup({ connect }: SourceProps) {
 				</>
 			) : (
 				<>
-					<small>Use an App folder key. Dropbox creates the folder for you.</small>
+					<small>Choose App folder, not Full Dropbox. This personal source reads the entire app folder.</small>
 					<details>
 						<summary>Connect a Dropbox folder</summary>
 						<p>
@@ -109,8 +109,13 @@ export function DropboxSetup({ connect }: SourceProps) {
 							<a href="https://www.dropbox.com/developers/apps/create" target="_blank" rel="noopener noreferrer">
 								Dropbox App Console
 							</a>
-							, create a scoped app. Choose App folder, not Full Dropbox. Allow files.metadata.read and
-							files.content.read only.
+							, choose Scoped access → App folder. Give your app a globally unique name. Enable only
+							files.metadata.read and files.content.read, then copy the public App key.
+						</p>
+						<p>
+							After approval, put audio in the folder Dropbox creates, normally{" "}
+							<code>Apps/&lt;app name&gt;</code>. No subfolder is required. Select Refresh Dropbox after adding
+							files.
 						</p>
 						<p>Never paste your app secret. For other folders, use Choose files instead.</p>
 					</details>

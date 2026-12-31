@@ -37,16 +37,22 @@ export function CloudSetup({ name, connected }: { name: string; connected: (id: 
 	return (
 		<section aria-label="Connect Dropbox library">
 			<p>
-				Use a dedicated Dropbox App folder key with files.metadata.read and files.content.read. Never enter the app
-				secret or a shared link.
+				In the Dropbox App Console, create a dedicated app with Scoped access → App folder, not Full Dropbox. Choose
+				a globally unique app name. Enable only files.metadata.read and files.content.read. Use the public App key,
+				never the app secret, a token or a shared link.
+			</p>
+			<p>
+				Choose a private subfolder, not a Dropbox shared folder. Example: enter <code>/Music</code> for{" "}
+				<code>Apps/&lt;app name&gt;/Music</code>. You choose the subfolder name. The Pi library name is a separate
+				label.
 			</p>
 			<p>
 				Pi stores the connection in its server vault. Only add music you may play and share. Invited people can
 				access recordings in this subfolder, including future additions.
 			</p>
 			<p>
-				Choose a private subfolder with up to 5,000 FLAC, WAV, MP3 or M4A files (10,000 entries, 50 pages). Playback
-				needs compatible Audio streaming support.
+				The subfolder can contain up to 5,000 FLAC, WAV, MP3 or M4A files (10,000 entries, 50 pages). Playback needs
+				compatible Audio streaming support.
 			</p>
 			<label>
 				Public app key
@@ -74,7 +80,11 @@ export function CloudSetup({ name, connected }: { name: string; connected: (id: 
 					<a href={url} target="_blank" rel="noopener noreferrer">
 						Authorize on Dropbox
 					</a>
-					<p>Cancel if Dropbox requests Full Dropbox access. Return here within ten minutes.</p>
+					<p>
+						Cancel if Dropbox requests Full Dropbox or write access. After approval, open the app folder Dropbox
+						created. If your chosen subfolder is missing, create it there before connecting. Return here within
+						ten minutes.
+					</p>
 					<label>
 						One-time code
 						<input type="password" autoComplete="off" maxLength={4096} ref={input} disabled={pending} />

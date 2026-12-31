@@ -6,7 +6,7 @@ Existing-playback requests need a Roam build with generic submission hooks (not 
 
 ## Named libraries
 
-Use the matching Audio revision below. See [Libraries in Settings](LIBRARY-SETTINGS.md), [Serve a browser folder](LOCAL-LIBRARY.md) and [Connect Dropbox](LIBRARY-DROPBOX.md). No existing files, grants or browser sign-ins are converted. You can keep using the personal sources below without opting in. The original browser Dropbox source is distinct from a named Dropbox library.
+Use the matching Audio revision below. See [Libraries in Settings](LIBRARY-SETTINGS.md), [Serve a browser folder](LOCAL-LIBRARY.md) and [Connect Dropbox](LIBRARY-DROPBOX.md). No existing files, grants or browser sign-ins are converted. You can keep using the personal sources below without opting in. The [personal Dropbox source](providers/cloud/README.md) reads the entire app folder. A [named Dropbox library](LIBRARY-DROPBOX.md) requires a private subfolder of your choice, such as `/Music`.
 
 **Who can see what:** A signed-in library owner can grant access by exact Pi person ID. A grant covers the collection, not a room, model or speaker. People with access can see titles, library name, owner ID and source availability and can retain the audio they receive. A folder host can infer which files are being read. Playback stays on the listening page, never announced in chat. The usual Audio lock-screen metadata still applies. Current-cue transport by a fresh request is separate from giving a chat access: no lookup by title, queue inspection, agent skip or session publication from a named library. Sharing an individual recording in the ordinary jukebox does not grant library access.
 
@@ -52,9 +52,9 @@ Drag the scrubber or focus it and use the arrow keys. A paused seek changes wher
 
 **Lock screen privacy:** Where supported, Audio publishes track title (or filename), artist and album to the operating system. These may appear on the lock screen and connected displays. This applies even if you previously turned lock screen controls off. No artwork or metadata requests are sent. Delivered actions can pause, resume, seek and navigate the queue.
 
-Audio requires a secure page and browser support for the codec. For local files, Audio opens the selected file directly. Personal servers can [stream compatible FLAC](providers/servers/README.md#streaming-flac) in 256 KiB ranges, including tracks larger than 64 MiB. Other formats and whole-file fallbacks have a 64 MiB limit. On Safari, play large FLAC tracks before starting Voice in mixed libraries. If a format switch is blocked, stop Voice and select the track in the queue. This experimental Dropbox player supports FLAC only and requires a compatible MediaSource or ManagedMediaSource implementation. Music requests each range by file revision and checks the returned byte range, up to 256 KiB per read. Slow connections can cause gaps.
+Audio requires a secure page and browser support for the codec. For local files, Audio opens the selected file directly. Personal servers can [stream compatible FLAC](providers/servers/README.md#streaming-flac) in 256 KiB ranges, including tracks larger than 64 MiB. Other formats and whole-file fallbacks have a 64 MiB limit. On Safari, play large FLAC tracks before starting Voice in mixed libraries. If a format switch is blocked, stop Voice and select the track in the queue. The personal Dropbox player requires a format the installed Audio driver and browser can stream. Music requests each range by file revision and checks the returned byte range, up to 256 KiB per read. Slow connections can cause gaps.
 
-Music asks Audio about the current browser and source. **Play library from start** omits tracks Audio reports as unsupported. Explicit queues retain those entries and label them. A local file may work even if the same format cannot stream from Dropbox. Try **Files on this device** for non-FLAC Dropbox tracks. Browser support is a hint, not a guarantee that every file in a container can decode.
+Music asks Audio about the current browser and source. **Play library from start** omits tracks Audio reports as unsupported. Explicit queues retain those entries and label them. A local file may work even if the same format cannot stream from Dropbox. Try **Files on this device** for Dropbox tracks that won’t stream. Browser support is a hint, not a guarantee that every file in a container can decode.
 
 When connecting to Plex with Audio available, Music prefers a playable lossless version of the same track using Plex’s format labels. Otherwise it uses Plex order among playable versions. No extra downloads are made to compare them. Separate files with similar names stay separate.
 
@@ -80,7 +80,7 @@ Search uses names, file types, available tags and folder labels. Tag coverage va
 
 ## Connect directly
 
-- **Dropbox**: [Set up read-only authorization](providers/cloud/README.md). You need your own public app key, not a client secret. Use App folder access only. Dropbox creates the app folder automatically. If Dropbox shows Full Dropbox access, cancel: that key would list the whole account. No key? Use **Choose files** instead.
+- **Dropbox**: [Set up read-only authorization](providers/cloud/README.md). Create your own scoped app with a globally unique name and choose **App folder**, not **Full Dropbox**. Enter its public app key, never the app secret. Dropbox normally creates `Apps/<app name>` on approval. This personal source needs no subfolder. If Dropbox shows Full Dropbox access, cancel: that key would list the whole account. No key? Use **Choose files** instead.
 - **Navidrome, Jellyfin or Plex**: [Prepare a personal server](providers/servers/README.md). The Pi operator first allows the server's exact HTTPS origin. Direct browser access requires CORS.
 
 The plugin uses no Spotify APIs. Only choose recordings you have permission to play.
