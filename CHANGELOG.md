@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Ask Voice or chat to jump to a timestamp or move forward or back within the selected private track. No library grant needed. A seek never starts playback or changes tracks.
+
 Use the music note for playback and output selection. Import private queues from the full **Jukebox** panel. Manage sources and revoke library access in **Settings → Music**. The original chat card still supports revocation.
 
 **Privacy change:** Lock screen controls and track details, speech ducking and Voice output preparation are automatic where supported, even if previously set to Off. Track details may be visible on locked devices and connected displays. This does not grant chat access or start a queue.

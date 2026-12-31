@@ -1,6 +1,7 @@
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import type { Command, Reply } from "./commands/contract.ts";
 import type { JukeView } from "./commands/jukebox.ts";
+import { destination } from "./commands/seek.ts";
 import { diag } from "./diagnostics.ts";
 import { discover, filterTracks } from "./discovery.ts";
 import type { Driver, Snapshot } from "./driver-contract.ts";
@@ -534,8 +535,16 @@ export class Player {
 		driver.signal.addEventListener("abort", end, { once: true, signal: grant.signal });
 		driver.addEventListener("change", this.#change, { signal: grant.signal });
 		driver.addEventListener(
+			"seeking",
+			() => {
+				this.#cueEpoch++;
+			},
+			{ signal: grant.signal },
+		);
+		driver.addEventListener(
 			"seeked",
 			() => {
+				this.#cueEpoch++;
 				if (this.#active) this.#journal?.progress(this.queue, this.#seconds);
 			},
 			{ signal: grant.signal },
@@ -577,6 +586,8 @@ export class Player {
 					this.#driver?.dispatch({ type: "queue", selection: window.selection() });
 				}
 				if (snapshot.phase === "playing") this.#talk = false;
+				if (this.track && (snapshot.phase === "playing" || snapshot.phase === "paused"))
+					this.#journal?.observe(this.track, snapshot.seekable ? snapshot.duration : 0);
 				const prior = this.#seconds;
 				this.#seconds = snapshot.phase === "ended" ? 0 : snapshot.position;
 				const transition = this.#lastPhase !== snapshot.phase;
@@ -906,6 +917,24 @@ export class Player {
 	}
 	localAction(person: string, session: SessionId, cue: string, cmd: Action, granted = false) {
 		if (!cue || this.localCue(person, session) !== cue) return false;
+		if (typeof cmd === "object" && cmd) {
+			const active = this.#active;
+			const duration = this.#window
+				? active?.seekable
+					? active.duration
+					: undefined
+				: this.#journal?.duration(this.queue);
+			if (!duration) return false;
+			const target = destination(cmd, active?.position ?? this.#seconds, duration);
+			if (target === undefined) return false;
+			if (this.#window) return this.seek(target, this.#token);
+			// A restored selection has no media element. Edit only its saved offset.
+			this.#cueEpoch++;
+			this.#seconds = target;
+			this.checkpoint();
+			this.#notify();
+			return true;
+		}
 		switch (cmd) {
 			case "next":
 			case "previous":

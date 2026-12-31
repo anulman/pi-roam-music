@@ -16,6 +16,7 @@ import {
 	union,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { Direction } from "../origin.ts";
 import { music } from "../plugin.ts";
 
 const offset = int({ min: 0, max: 1_000_000 });
@@ -39,8 +40,9 @@ export const Search = obj({
 	text: opt(str({ max: 100 })),
 	sort: opt(oneOf("album", "title", "artist")),
 });
+const buttons = ["play", "pause", "next", "previous", "talk", "resume"] as const;
 const controls = {
-	cmd: oneOf("play", "pause", "next", "previous", "talk", "resume"),
+	cmd: oneOf(...buttons),
 	query: opt(str({ min: 1, max: 100 })),
 };
 const queue = {
@@ -52,6 +54,12 @@ const queue = {
 	revision: opt(revision),
 };
 export const Control = obj(controls);
+export const PlayerTool = obj({
+	...controls,
+	cmd: oneOf(...buttons, "seek"),
+	direction: opt(Direction),
+	time: opt(str({ min: 1, max: 64 })),
+});
 export const Queue = obj(queue);
 export const Request = union([obj({ cmd: lit("search"), search: Search }), Queue]);
 export type Request = Static<typeof Request>;

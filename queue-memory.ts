@@ -5,7 +5,7 @@ const identities = new WeakMap<Track, string>();
 export function identify(track: Track, key: string) {
 	identities.set(track, key);
 }
-export type SavedQueue = { items: string[]; cue: number; seconds: number; resume?: string };
+export type SavedQueue = { items: string[]; cue: number; seconds: number; seekDuration?: number; resume?: string };
 export function snapshot(queue: Queue, seconds: number): SavedQueue {
 	const items = queue.entries.map((t) => {
 		const key = identities.get(t);
@@ -47,6 +47,19 @@ export function restoreQueue(saved: SavedQueue, tracks: readonly Track[]) {
 }
 export type QueueStore = { initial?: SavedQueue; write: (next: SavedQueue) => Promise<boolean> };
 export class QueueJournal {
+	#bound?: { identity: string; duration: number };
+	#savedDuration?: number;
+	observe(track: Track, duration: number) {
+		const identity = identities.get(track);
+		if (!identity || !Number.isFinite(duration) || duration <= 0) this.#bound = undefined;
+		else if (this.#bound?.identity !== identity || this.#bound.duration !== duration)
+			this.#bound = { identity, duration };
+	}
+	duration(queue: Queue) {
+		return this.#bound && queue.track && this.#bound.identity === identities.get(queue.track)
+			? this.#bound.duration
+			: undefined;
+	}
 	#resume?: string;
 	resume(queue: Queue) {
 		return !this.#failed && this.#revision === queue.revision ? this.#resume : undefined;
@@ -61,6 +74,10 @@ export class QueueJournal {
 	constructor(store: QueueStore, queue: Queue, seconds: number, notify: (message: string, warning?: boolean) => void) {
 		this.#store = store;
 		this.#resume = store.initial?.resume;
+		if (queue.track && store.initial?.seekDuration) {
+			this.observe(queue.track, store.initial.seekDuration);
+			this.#savedDuration = this.duration(queue);
+		}
 		this.#revision = queue.revision;
 		this.#seconds = seconds;
 		this.#notify = notify;
@@ -89,12 +106,17 @@ export class QueueJournal {
 		this.#due = 0;
 		if (this.#failed) return;
 		const time = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
-		if (!force && queue.revision === this.#revision && time === this.#seconds) return;
+		const duration = this.duration(queue);
+		// Piggyback new bounds on regular writes. Never keep a known stale bound on disk.
+		const stale = this.#savedDuration !== undefined && duration !== this.#savedDuration;
+		if (!force && !stale && queue.revision === this.#revision && time === this.#seconds) return;
+		this.#savedDuration = duration;
 		if (queue.revision !== this.#revision || !this.#resume) this.#resume = crypto.randomUUID();
 		this.#revision = queue.revision;
 		this.#seconds = time;
 		try {
 			this.#next = snapshot(queue, time);
+			if (duration) this.#next.seekDuration = duration;
 			if (queue.track) this.#next.resume = this.#resume;
 		} catch {
 			this.#next = undefined;

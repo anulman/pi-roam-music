@@ -38,15 +38,16 @@ import {
 	ACCESS_TOOL,
 	AccessRequest,
 	AccessSender,
-	Control,
 	LOCAL_TOOL,
 	MusicSender,
+	PlayerTool,
 	Queue,
 	QueueResult,
 	Search,
 	SearchResult,
 } from "./contract.ts";
 import { isPolicy, JUKE_TOOL, JukeProposal, JukeRequest } from "./jukebox.ts";
+import { parseSeek } from "./seek.ts";
 
 const Devices = plugin("anulman.devices").registry<
 	never,
@@ -245,17 +246,17 @@ export default defineFacet((host, facet) => {
 				};
 			},
 		});
-		const tool = defineTool<typeof Control, Record<string, string>>({
+		const tool = defineTool<typeof PlayerTool, Record<string, string>>({
 			name: LOCAL_TOOL,
 			description:
-				"Only on explicit request. For private controls call once alone as the first tool: pause, talk (pause for conversation), resume or play without query. Resume and untitled Play use the exact selection on the sending page, including a restored paused track. No prior play or library permission needed. Never choose a track for these requests. Next and previous also require library permission there. Never infer from someone speaking. Only a new selection uses play with query: requires library permission, targets the granted player and replaces the queue on a unique match. Never use a query or queue edit to resume. Stay silent on acceptance. Never retry or try an alternative.",
-			parameters: Control,
+				"Only on explicit request. For private controls call once alone as the first tool: pause, talk (pause for conversation), resume or play without query. For an explicit seek within the current private track use cmd seek, direction to/forward/backward and time as M:SS, H:MM:SS or whole seconds with s. E.g. jump to 2:15 = to 2:15, forward a minute and a half = forward 90s, back 30 seconds = backward 30s. Copy valid clocks exactly. Never guess a time. For timed skips never use next/previous. Do not combine seek with play, query or queue changes. Seek preserves pause/play. Seek, Resume and untitled Play use the exact selection on the sending page, including a restored paused track. No prior play or library permission needed. Never choose a track for these requests. Next and previous also require library permission there. Never infer from someone speaking. Only a new selection uses play with query: requires library permission, targets the granted player and replaces the queue on a unique match. Never use a query or queue edit to resume. Stay silent on acceptance. Never retry or try an alternative.",
+			parameters: PlayerTool,
 			direct: true,
 			callers: ["model"],
 			scope: "main",
 			replay: "unsafe",
 			executionMode: "sequential",
-			execute: async ({ cmd, query }, api, ctx) => {
+			execute: async ({ cmd, query, direction, time }, api, ctx) => {
 				const conversation = conversationKey(api.conversationId);
 				const success = {
 					output: [
@@ -266,6 +267,9 @@ export default defineFacet((host, facet) => {
 					],
 				};
 				const denied = { output: [{ type: "text" as const, text: "Not confirmed. Do not retry." }] };
+				if (cmd !== "seek" && (direction !== undefined || time !== undefined)) return denied;
+				const action = cmd === "seek" ? parseSeek(direction, time) : cmd === "play" ? "resume" : cmd;
+				if (!action) return denied;
 				if (query !== undefined) {
 					if (cmd !== "play" || !query.trim()) return denied;
 					const ok = await chord(
@@ -313,18 +317,17 @@ export default defineFacet((host, facet) => {
 						const target = await root.get(OriginDispatch, {});
 						if (!(await api.commit((tx) => eligible(tx, api, ticket), ctx)) || !valid()) return false;
 						clear();
-						return target.send(
-							{
-								conversation,
-								person: ticket.personId,
-								signIn: ticket.signInId,
-								page: ticket.page,
-								nonce: ticket.nonce,
-								...(ticket.grant ? { grant: ticket.grant } : {}),
-								action: cmd === "play" ? "resume" : cmd,
-							},
-							root,
-						);
+						const destination = {
+							conversation,
+							person: ticket.personId,
+							signIn: ticket.signInId,
+							page: ticket.page,
+							nonce: ticket.nonce,
+							...(ticket.grant ? { grant: ticket.grant } : {}),
+						};
+						return typeof action === "string"
+							? target.send({ ...destination, action }, root)
+							: target.seek({ ...destination, action }, root);
 					}, ctx);
 					return ok ? success : denied;
 				} catch {

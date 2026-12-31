@@ -93,7 +93,7 @@ export function installOrigin(self: FacetSelf, player: Player, panel: AccessPane
 								const device = host.usableRegistry(Attachment)?.value.current(session, person);
 								if (device) return stamp(player, person, session, page, device, grant);
 							};
-							const reply = await ref.listen({ listener }, ctx);
+							const reply = await ref.listenWithSeek({ listener }, ctx);
 							delete endpoint.capture;
 							if (!reply || stop.signal.aborted) return;
 							const pending = latest;

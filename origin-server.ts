@@ -9,7 +9,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { callerKey, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { type Offer, Origin, OriginDispatch } from "./origin.ts";
+import { type Dispatch, type Offer, Origin, OriginDispatch } from "./origin.ts";
 
 type ReturnAddress = { deliver: (offer: Offer, ctx: Context, grant?: string) => Promise<boolean>; cancel: () => void };
 function route(...parts: string[]) {
@@ -69,69 +69,79 @@ export function serveOrigin(
 			self.on(access, recheck);
 			self.on(rows, recheck);
 			self.on(refs, recheck);
+			async function listen(
+				listener: string,
+				ctx: Context & { principal?: PiRoamPrincipal; incarnation: string },
+				supportsSeek: boolean,
+			) {
+				const agent = access.value?.agentThing;
+				if (
+					ctx.principal?.kind !== "person" ||
+					ctx.principal.signIn !== signIn ||
+					!agent ||
+					!access.value?.ticks.includes("send") ||
+					ctx.abortSignal?.aborted
+				)
+					return null;
+				const other = routes.get(key);
+				if (other) {
+					other.cancel();
+					return null;
+				}
+				const response = Promise.withResolvers<Offer | null>();
+				const ack = Promise.withResolvers<boolean>();
+				let timer: ReturnType<typeof setTimeout> | undefined;
+				function cancel() {
+					finish(false);
+				}
+				function finish(ok: boolean) {
+					if (routes.get(key) !== address) return;
+					routes.delete(key);
+					current = undefined;
+					clearTimeout(timer);
+					ctx.abortSignal?.removeEventListener("abort", cancel);
+					response.resolve(null);
+					ack.resolve(ok);
+				}
+				const address: ReturnAddress = {
+					cancel,
+					deliver: async (offer, tool, grant) => {
+						if (!current || current.id || !valid() || ctx.abortSignal?.aborted || tool.abortSignal?.aborted) {
+							cancel();
+							return false;
+						}
+						if (
+							(offer.action === "next" || offer.action === "previous") &&
+							(!grant || !granted(session, conversation, person, signIn, ctx.incarnation, grant))
+						)
+							return false;
+						if (!supportsSeek && typeof offer.action !== "string") return false;
+						current.id = offer.id;
+						timer = setTimeout(cancel, 3000);
+						tool.abortSignal?.addEventListener("abort", cancel, { once: true });
+						response.resolve(offer);
+						try {
+							return await ack.promise;
+						} finally {
+							tool.abortSignal?.removeEventListener("abort", cancel);
+						}
+					},
+				};
+				current = { agent, incarnation: ctx.incarnation, listener, finish };
+				routes.set(key, address);
+				ctx.abortSignal?.addEventListener("abort", cancel, { once: true });
+				try {
+					return await response.promise;
+				} finally {
+					ctx.abortSignal?.removeEventListener("abort", cancel);
+				}
+			}
 			return {
 				listen: async ({ listener }, ctx) => {
-					const agent = access.value?.agentThing;
-					if (
-						ctx.principal?.kind !== "person" ||
-						ctx.principal.signIn !== signIn ||
-						!agent ||
-						!access.value?.ticks.includes("send") ||
-						ctx.abortSignal?.aborted
-					)
-						return null;
-					const other = routes.get(key);
-					if (other) {
-						other.cancel();
-						return null;
-					}
-					const response = Promise.withResolvers<Offer | null>();
-					const ack = Promise.withResolvers<boolean>();
-					let timer: ReturnType<typeof setTimeout> | undefined;
-					function cancel() {
-						finish(false);
-					}
-					function finish(ok: boolean) {
-						if (routes.get(key) !== address) return;
-						routes.delete(key);
-						current = undefined;
-						clearTimeout(timer);
-						ctx.abortSignal?.removeEventListener("abort", cancel);
-						response.resolve(null);
-						ack.resolve(ok);
-					}
-					const address: ReturnAddress = {
-						cancel,
-						deliver: async (offer, tool, grant) => {
-							if (!current || current.id || !valid() || ctx.abortSignal?.aborted || tool.abortSignal?.aborted) {
-								cancel();
-								return false;
-							}
-							if (
-								(offer.action === "next" || offer.action === "previous") &&
-								(!grant || !granted(session, conversation, person, signIn, ctx.incarnation, grant))
-							)
-								return false;
-							current.id = offer.id;
-							timer = setTimeout(cancel, 3000);
-							tool.abortSignal?.addEventListener("abort", cancel, { once: true });
-							response.resolve(offer);
-							try {
-								return await ack.promise;
-							} finally {
-								tool.abortSignal?.removeEventListener("abort", cancel);
-							}
-						},
-					};
-					current = { agent, incarnation: ctx.incarnation, listener, finish };
-					routes.set(key, address);
-					ctx.abortSignal?.addEventListener("abort", cancel, { once: true });
-					try {
-						return await response.promise;
-					} finally {
-						ctx.abortSignal?.removeEventListener("abort", cancel);
-					}
+					const offer = await listen(listener, ctx, false);
+					return offer && typeof offer.action === "string" ? { ...offer, action: offer.action } : null;
 				},
+				listenWithSeek: ({ listener }, ctx) => listen(listener, ctx, true),
 				receipt: async ({ listener, id, ok }, ctx) => {
 					if (
 						!current ||
@@ -149,6 +159,7 @@ export function serveOrigin(
 			};
 		},
 		{
+			accepts: { 1: {} },
 			admit: ({ session }, who, self) => {
 				if (who.kind !== "person" || !who.signIn) return constant(deny("Sign in first"));
 				const access = self.get(SessionAccess, { session, callerKey: callerKey(who) }).answer;
@@ -158,13 +169,15 @@ export function serveOrigin(
 	);
 	host.serve(
 		OriginDispatch,
-		(_params, _principal, { session }) => ({
-			send: async ({ conversation, person, signIn, page, nonce, action, grant }, ctx) => {
+		(_params, _principal, { session }) => {
+			const send = async ({ conversation, person, signIn, page, nonce, action, grant }: Dispatch, ctx: Context) => {
 				const target = routes.get(route(session, conversation, person, signIn, page));
 				return target ? target.deliver({ nonce, action, id: crypto.randomUUID() }, ctx, grant) : false;
-			},
-		}),
+			};
+			return { send, seek: send };
+		},
 		{
+			accepts: { 1: {} },
 			admit: (_params, who) =>
 				constant(who.kind === "worker" ? allow({ session: who.session }) : deny("Session workers only")),
 		},
