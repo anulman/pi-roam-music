@@ -85,7 +85,7 @@ export function source(track: Track, permission?: ReadAccess) {
 		album: textLabel(track.album),
 		size: file.size,
 		mime,
-		...(blob ? { blob } : {}),
+		...(blob ? { blob } : { rangeOnly: true }),
 		available,
 		...(file.length ? { length: async (signal: AbortSignal) => file.length!(authorize(signal)) } : {}),
 		async read(start, count, signal, purpose) {

@@ -9,8 +9,10 @@ import { AudioSource } from "./output-registry.ts";
 import styles from "./player.module.css";
 import type { Player } from "./player.ts";
 import { QueueHandle } from "./queue-handle.tsx";
+import { offered } from "./relay.ts";
+import { Publisher, Sharing } from "./sharing.tsx";
 
-function useRoom(session: SessionId, tab: string) {
+export function useRoom(session: SessionId, tab: string) {
 	const connected = useRegistry(PageConnection) === "connected";
 	const source = useHeld(AudioSource, connected ? {} : undefined, ["allowed"]);
 	const allowed = source.kind === "ready" && source.held.data.allowed;
@@ -60,9 +62,16 @@ function useRoom(session: SessionId, tab: string) {
 
 export function Playback({ player }: { player: Player }) {
 	useSyncExternalStore(player.subscribe, player.snapshot);
-	if (!player.available) return null;
-	return [player.listener, player.candidate].map(
-		(listener) => listener && <Follow key={listener.output.tab} player={player} listener={listener} />,
+	return (
+		<>
+			{Array.from(player.publications.values(), (publication) => (
+				<Publisher key={publication.session} publication={publication} player={player} />
+			))}
+			{player.available &&
+				[player.listener, player.candidate].map(
+					(listener) => listener && <Follow key={listener.output.tab} player={player} listener={listener} />,
+				)}
+		</>
 	);
 }
 function Follow({ player, listener }: { player: Player; listener: Listening }) {
@@ -72,7 +81,10 @@ function Follow({ player, listener }: { player: Player; listener: Listening }) {
 	useLayoutEffect(() => {
 		if (failed) return player.leave(listener, "Jukebox unavailable.");
 		if (!view || !box || delta === undefined || version !== player.snapshot()) return;
-		const action = player.follow(listener, view, performance.now() + delta);
+		const action = player.follow(listener, view, performance.now() + delta, async (request) => {
+			const result = await overlap((ctx) => box.transfer(request, ctx));
+			return result.kind === "done" ? result.value : "";
+		});
 		if (!action) return;
 		void overlap((ctx) => box.act(action, ctx)).then((result) => {
 			if (
@@ -92,9 +104,8 @@ function Resume({ player, cue, person }: { player: Player; cue: ReturnCue; perso
 		<button
 			type="button"
 			onClick={(event) => {
-				if (!event.nativeEvent.isTrusted || !player.belongsTo(person) || !player.canReturn(cue, view)) return;
-				void player.devices()?.prepare(event.nativeEvent);
-				player.join(cue.session, view);
+				if (!event.nativeEvent.isTrusted || !player.pairedWith(person) || !player.canReturn(cue, view)) return;
+				if (player.join(cue.session, view)) void player.devices()?.prepare(event.nativeEvent);
 			}}
 		>
 			Resume {session.held.data.info.name || "previous session"}
@@ -257,6 +268,8 @@ function QueuePanel({
 	const library = player.belongsTo(person) ? player.library : undefined;
 	const local = library?.tracks ?? [];
 	const paired = pairs.resolve(row, library);
+	const shared = !paired && offered(view);
+	const issue = shared ? player.relayIssue(view) : "";
 	const entries = player.queue.entries;
 	const picking = queue.find((item) => occurrence(item) === picker) ?? row;
 	const choices: number[] = [];
@@ -353,16 +366,17 @@ function QueuePanel({
 								disabled={
 									pending ||
 									!!candidate ||
-									!paired ||
-									!player.playable(paired) ||
+									(paired ? !player.playable(paired) : !shared || !!issue) ||
 									!player.available ||
 									!player.hasOutput
 								}
 								onClick={(e) => {
-									if (!e.nativeEvent.isTrusted || !player.belongsTo(person)) return;
-									void player.devices()?.prepare(e.nativeEvent);
+									if (!e.nativeEvent.isTrusted || !player.pairedWith(person)) return;
 									setNotice("");
-									if (player.join(session, view, listener)) return;
+									if (player.join(session, view, listener)) {
+										void player.devices()?.prepare(e.nativeEvent);
+										return;
+									}
 									if (row.duration > 0 && view.pos >= row.duration)
 										setNotice("This track ended. Reset or choose another track.");
 									else if (!player.jukeboxError) setNotice("Check the track and output, then tap Play again.");
@@ -393,8 +407,21 @@ function QueuePanel({
 						</small>
 					)}
 					{view.joined > 0 && controls}
+					{!here && issue && <small>{issue}</small>}
+					<Sharing
+						key={`${row.key}:${row.insertedAt}:${paired?.id}`}
+						player={player}
+						session={session}
+						person={person}
+						view={view}
+						box={box}
+						track={paired}
+						remote={!!remote}
+					/>
+
 					{!here &&
 						!paired &&
+						!shared &&
 						(local.length ? (
 							<button
 								type="button"

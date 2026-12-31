@@ -11,6 +11,7 @@ import type { Library, Track } from "./provider.ts";
 import { Expired } from "./providers/cloud/dropbox.ts";
 import { Queue } from "./queue.ts";
 import { QueueJournal, type QueueStore, restoreQueue } from "./queue-memory.ts";
+import { offered, Relay, type Ticket } from "./relay.ts";
 import { WindowedQueue } from "./selection.ts";
 import { source } from "./source.ts";
 import { prepareSwitch, switchRoute } from "./switch-source.ts";
@@ -135,7 +136,7 @@ export class Player {
 		}
 	}
 	#restore?: { person: string; signal: AbortSignal };
-	#binding?: { person: string; driver: Driver };
+	#binding?: { person: string; driver: Driver; sessionAudio?: boolean };
 
 	#window?: WindowedQueue;
 	#token = 0;
@@ -190,9 +191,36 @@ export class Player {
 		return false;
 	}
 	get #driver() {
-		return this.#owner && this.#binding?.person === this.#owner ? this.#binding.driver : undefined;
+		if (!this.library) return this.#binding?.driver;
+		return this.#binding?.person === this.#owner ? this.#binding?.driver : undefined;
 	}
 	devices = () => this.#driver?.devices;
+	relayIssue(view: JukeView) {
+		const share = offered(view),
+			driver = this.#driver;
+		if (!share || share.type !== "flac") return "Shared recording unavailable.";
+		if (!driver) return audioRequired;
+		const voice = driver.voiceOutput?.();
+		if (voice === "solo" || voice === "pending")
+			return "Wait for Voice or turn it off, start this recording, then start Voice again.";
+		if (voice !== "idle" && voice !== "shared") return "Waiting for audio output.";
+		if (switchRoute(driver) === "blob")
+			return "Different audio format. Pause on this device and turn Voice off before retrying.";
+		if (driver.supports?.("audio/flac", "range") === false) return "This browser cannot stream shared FLAC.";
+		return "";
+	}
+	#releaseSessionAudio() {
+		const binding = this.#binding;
+		if (binding?.sessionAudio && !this.listener && binding.driver.voiceOutput?.() === "idle") {
+			binding.sessionAudio = false;
+			if (!this.library) this.#configure();
+		}
+	}
+	#selected(binding: Pick<Listening, "session" | "relay">, view: JukeView) {
+		const paired = this.pairs(binding.session).resolve(view.queue[view.index], this.library);
+		if (!binding.relay) return paired;
+		if (!paired && binding.relay.matches(view)) return binding.relay.track;
+	}
 	listener?: Listening;
 	#switch?: Switch;
 	#startingFrom?: ReturnCue;
@@ -214,14 +242,16 @@ export class Player {
 	canReturn(cue: ReturnCue, view: JukeView) {
 		return (
 			this.resumeCue === cue &&
+			(!cue.relay || !this.relayIssue(view)) &&
 			!this.listener &&
 			this.available &&
 			sameCue(cue.view, view) &&
-			this.pairs(cue.session).resolve(view.queue[view.index], this.library) === cue.track &&
+			this.#selected(cue, view) === cue.track &&
 			this.playable(cue.track)
 		);
 	}
 
+	readonly publications = new Map<SessionId, import("./sharing.tsx").Publication>();
 	readonly #pairings = new Map<string, Pairings>();
 	pairs(session: string) {
 		let pairs = this.#pairings.get(session);
@@ -245,7 +275,11 @@ export class Player {
 	join(session: SessionId, view: JukeView, prior?: Listening) {
 		const initial = selection(view);
 		const pairs = this.pairs(session);
-		const track = pairs.resolve(view.queue[view.index], this.library);
+		const paired = pairs.resolve(view.queue[view.index], this.library);
+		const share = offered(view);
+		const relay =
+			!paired && share && !this.relayIssue(view) ? new Relay(share, view.queue[view.index].title) : undefined;
+		const track = paired ?? relay?.track;
 		if (
 			this.listener !== prior ||
 			prior?.session === session ||
@@ -261,16 +295,16 @@ export class Player {
 		)
 			return false;
 		if (this.#switch) return false;
-		const from = prior?.pairs.resolve(prior.view.queue[prior.view.index], this.library);
+		const from = prior && this.#selected(prior, prior.view);
 		if (prior && (!from || !prior.output.active || this.sharedState?.phase !== "playing")) return false;
 		const output = this.#driver.listen(initial, prior?.output);
 		if (!output) return false;
-		const target = { session, pairs, output, view };
+		const target = { session, pairs, output, view, relay };
 		if (prior && from) {
 			this.#switch = {
 				prior,
 				target,
-				from: { session: prior.session, view: prior.view, track: from },
+				from: { session: prior.session, view: prior.view, track: from, relay: prior.relay },
 				track,
 				ready: false,
 				deadline: performance.now() + 15000,
@@ -284,6 +318,14 @@ export class Player {
 			this.checkpoint();
 			this.#reset();
 			this.listener = target;
+			if (relay && !this.library && this.#binding && !this.#binding.sessionAudio) {
+				if (this.#binding.driver.voiceOutput?.() !== "idle") {
+					this.leave(target, "Wait for Voice or turn it off before joining.");
+					return false;
+				}
+				this.#binding.sessionAudio = true;
+				this.#configure();
+			}
 		}
 		this.jukeboxError = "";
 		this.#notify();
@@ -299,9 +341,9 @@ export class Player {
 			!view.lease ||
 			(pending.lease !== undefined && pending.lease !== view.lease) ||
 			!unchanged(from.view, prior.view) ||
-			prior.pairs.resolve(prior.view.queue[prior.view.index], this.library) !== from.track ||
+			this.#selected(prior, prior.view) !== from.track ||
 			!unchanged(target.view, view) ||
-			target.pairs.resolve(view.queue[view.index], this.library) !== track ||
+			this.#selected(target, view) !== track ||
 			!this.playable(track) ||
 			!this.#driver ||
 			pending.route !== switchRoute(this.#driver)
@@ -326,8 +368,15 @@ export class Player {
 		}
 		return pending.ready;
 	}
-	follow(listener: Listening, view: JukeView, now: number) {
-		if (!this.available) return;
+	follow(listener: Listening, view: JukeView, now: number, ticket?: Ticket) {
+		if (!this.available || (listener !== this.listener && listener !== this.candidate)) return;
+		if (listener.relay) {
+			listener.relay.ticket = ticket;
+			if (!listener.output.active) {
+				const reason = this.relayIssue(view);
+				if (reason) return this.leave(listener, reason);
+			}
+		}
 		const pending = this.#switch;
 		const staging = pending?.target === listener ? pending : undefined;
 		if (staging) {
@@ -335,16 +384,24 @@ export class Player {
 		} else if (listener !== this.listener) return;
 		else if (pending && !unchanged(pending.from.view, view))
 			this.leave(pending.target, "Session changed. Check the queue before switching.");
-		listener.view = view;
 		const selected = selection(view);
 		const changed = listener.output.active ? "" : "Session changed. Play here to join again.";
-		const track = listener.pairs.resolve(view.queue[view.index], this.library);
+		if (listener.relay && listener.view.queue[listener.view.index]?.key !== view.queue[view.index]?.key)
+			listener.relay = undefined;
+		listener.view = view;
+		const track = this.#selected(listener, view);
 		if (!selected) return this.leave(listener, changed);
 		if (!track || !this.playable(track))
-			return this.leave(listener, "Pair this track with a playable local file to listen.");
+			return this.leave(
+				listener,
+				listener.relay
+					? "Sharing ended or the recording is unavailable."
+					: "Pair this track with a playable local file to listen.",
+			);
 		return listener.output.advance(selected, now, {
 			start: (offset) => {
 				if (!listener.output.active || !this.available) return false;
+				if (listener.relay && this.relayIssue(view)) return false;
 				if (staging) {
 					if (this.#switch !== staging || this.listener !== staging.prior || !staging.file) return false;
 					this.#switch = undefined;
@@ -421,7 +478,10 @@ export class Player {
 		const unsubscribe = driver.continuity?.subscribe(() => {
 			if (driver.continuity?.state === "held") this.transport(false);
 			if (driver.continuity?.state === "closed") end();
-			if (driver.continuity?.state === "live") this.#configure();
+			if (driver.continuity?.state === "live") {
+				this.#releaseSessionAudio();
+				this.#configure();
+			}
 			this.#revalidate();
 		});
 		if (unsubscribe) grant.signal.addEventListener("abort", unsubscribe, { once: true });
@@ -440,6 +500,7 @@ export class Player {
 	}
 	#lastPhase?: Snapshot["phase"];
 	#change = () => {
+		this.#releaseSessionAudio();
 		const snapshot = this.#driver?.snapshot();
 		const window = this.#window;
 		if (this.#startingFrom && this.sharedState?.phase === "playing") this.#startingFrom = undefined;
@@ -485,13 +546,13 @@ export class Player {
 	#configure() {
 		const pair = this.#binding;
 		if (!pair) return;
-		const allowed = pair.person === this.#owner;
+		const allowed = pair.person === this.#owner || (!this.library && !!pair.sessionAudio);
 		const restoring = this.#restore?.person === pair.person && !this.#restore.signal.aborted;
 		pair.driver.dispatch({
 			type: "configure",
 			shared: allowed || restoring,
-			...(!this.library && !this.#restore ? { idleVoice: true } : {}),
-			ranges: restoring || (allowed && this.library?.ranges === true),
+			...(!this.library && !this.#restore && !allowed ? { idleVoice: true } : {}),
+			ranges: restoring || !!pair.sessionAudio || (allowed && this.library?.ranges === true),
 			duck: allowed && this.speech.available,
 			quiet: allowed && this.speech.quiet,
 			lock: allowed,
@@ -602,6 +663,7 @@ export class Player {
 		this.#talk = false;
 		window?.close();
 		if (stop && (window || shared)) this.#driver?.dispatch({ type: "stop" });
+		this.#releaseSessionAudio();
 	}
 	#updated() {
 		this.#formatError = "";

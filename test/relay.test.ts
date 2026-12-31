@@ -1,0 +1,257 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { SessionId } from "@earendil-works/pi-roam/v1";
+import { type JukeView, sharePage } from "../commands/jukebox.ts";
+import type { Driver, Listener } from "../driver-contract.ts";
+import { Player } from "../player.ts";
+import { relayTrack, sendPage, transfer } from "../relay.ts";
+import { Output } from "./fixture.ts";
+
+const id = crypto.randomUUID(),
+	key = crypto.randomUUID();
+const row = { key, insertedAt: 1, title: "Twin", duration: 0 };
+const size = 2 ** 32 + 42;
+const share = { key, insertedAt: 1, size, id, type: "flac", mine: false, expires: Date.now() + 1800000 };
+const view: JukeView = {
+	queue: [row],
+	share,
+	guard: "reader",
+	lease: "fixture",
+	barrier: "stop",
+	revision: 1,
+	epoch: 1,
+	index: 0,
+	local: "buffering",
+	admin: false,
+	manage: false,
+	allowViewers: false,
+	playing: 0,
+	joined: 0,
+	seq: 0,
+	pos: 0,
+	at: 0,
+	rate: 1,
+};
+const session = "session" as SessionId;
+const fresh = () => new AbortController().signal;
+const path = () => `/x/anulman.music/share/${crypto.randomUUID()}`;
+function fixture() {
+	const player = new Player(),
+		out = new Output();
+	let voice: ReturnType<NonNullable<Driver["voiceOutput"]>> = "idle";
+	let owner: Listener | undefined;
+	const listen: NonNullable<Driver["listen"]> = (_, prior) => {
+		let active = false;
+		const listener: Listener = {
+			tab: crypto.randomUUID(),
+			get active() {
+				return active;
+			},
+			resumable: true,
+			interrupt() {
+				active = false;
+			},
+			release() {
+				active = false;
+			},
+			rejected() {
+				return false;
+			},
+			advance(_, __, source) {
+				if (active) return;
+				prior?.release();
+				owner = listener;
+				active = true;
+				if (!source.start(0)) source.leave("Failed");
+			},
+		};
+		return listener;
+	};
+	const driver = Object.assign(out, { listen, voiceOutput: () => voice, preparedRoute: () => out.state.route });
+	player.bindPort("reader", () => driver);
+	return {
+		player,
+		out,
+		driver,
+		owner: () => owner,
+		voice(next: typeof voice) {
+			voice = next;
+			out.dispatchEvent(new Event("change"));
+		},
+	};
+}
+
+test("blank reader plays only the explicitly chosen share, no grant or implicit renewal", async () => {
+	const { player, out, voice } = fixture();
+	assert.equal(player.library, undefined);
+	assert(!player.belongsTo("reader"));
+	assert(!player.join(session, { ...view, share: undefined }));
+	assert(!player.join(session, { ...view, share: { ...share, insertedAt: 2 } }));
+	assert(player.join(session, view));
+	const listener = player.listener!;
+	player.follow(listener, view, 0);
+	const file = out.items!.current;
+	assert.equal(file.size, size);
+	assert.equal(file.rangeOnly, true);
+	assert(!file.blob);
+	assert.equal(player.library, undefined);
+	assert.deepEqual(player.control({ cmd: "play" }), { error: "unavailable" });
+	const policy = () => out.commands.filter((c) => c.type === "configure").at(-1)!;
+	assert(policy().shared && policy().lock && policy().ranges);
+	voice("pending");
+	player.follow(listener, view, 0);
+	assert.equal(player.listener, listener);
+	voice("shared");
+	player.follow(listener, { ...view, share: { ...share, id: crypto.randomUUID() } }, 0);
+	assert(!player.listener);
+	assert(!file.available?.());
+	assert(policy().shared);
+	assert.equal(out.commands.filter((c) => c.type === "play").length, 1);
+	voice("idle");
+	assert(!policy().shared && policy().idleVoice && !policy().ranges);
+});
+
+test("current exact local pairing wins and is not disturbed by expiry", () => {
+	const { player, out } = fixture();
+	const track = { id: "private", title: row.title, load: async () => new Blob(["a"]) };
+	player.connect("reader", { name: "source", tracks: [track] }, 0);
+	player.pairs(session).pair(row, track);
+	assert(player.join(session, view));
+	player.follow(player.listener!, view, 0);
+	assert(out.items!.current.blob);
+	player.follow(player.listener!, { ...view, share: undefined }, 0);
+	assert.equal(out.state.phase, "playing");
+});
+for (const block of ["solo", "pending", "held", "retained", "other-generation"] as const)
+	test(`veto before reading or replacing the current renderer: ${block}`, () => {
+		const { player, out, voice } = fixture();
+		const track = { id: "p", title: "Twin", load: async () => new Blob(["a"]) };
+		player.connect("reader", { name: "source", tracks: [track] }, 0);
+		player.pairs(session).pair(row, track);
+		assert(player.join(session, view));
+		player.follow(player.listener!, view, 0);
+		const old = player.listener!;
+		if (block === "retained") out.state.route = "blob";
+		else if (block !== "other-generation") voice(block);
+		const commands = out.commands.length;
+		assert(
+			!player.join(
+				"other" as SessionId,
+				block === "other-generation" ? { ...view, share: { ...share, key: "different" } } : view,
+				old,
+			),
+		);
+		assert.equal(out.commands.length, commands);
+		assert.equal(player.listener, old);
+		assert(old.output.active);
+	});
+
+test("pending Voice after grant, before dispatch cancels join and preserves the Voice policy until idle", () => {
+	const { player, out, voice } = fixture();
+	assert(player.join(session, view));
+	voice("pending");
+	player.follow(player.listener!, view, 0);
+	assert(!player.listener);
+	assert.equal(out.commands.filter((c) => c.type === "play").length, 0);
+	voice("idle");
+	assert.equal(out.commands.filter((c) => c.type === "configure").at(-1)?.idleVoice, true);
+});
+
+test("malformed paths and aborted requests never access the tab credential", async () => {
+	let reads = 0;
+	Object.defineProperty(globalThis, "sessionStorage", {
+		configurable: true,
+		value: {
+			getItem() {
+				reads++;
+				return null;
+			},
+		},
+	});
+	for (const bad of [
+		"",
+		"https://example.invalid/",
+		`/${path()}`,
+		`${path()}?secret`,
+		`${path()}#x`,
+		`${path()}/..`,
+		path().toUpperCase(),
+	])
+		await assert.rejects(transfer(async () => bad, id, 0, 1, fresh()));
+	const abort = new AbortController();
+	await assert.rejects(
+		transfer(
+			async () => {
+				abort.abort();
+				return path();
+			},
+			id,
+			0,
+			1,
+			abort.signal,
+		),
+	);
+	assert.equal(reads, 0);
+});
+
+test("only the requested aligned tail is sliced and sent, with a private single-use ticket", async (t) => {
+	Object.defineProperty(globalThis, "location", { configurable: true, value: { origin: "https://example.invalid" } });
+	Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { getItem: () => "synthetic" } });
+	const calls: number[][] = [];
+	const sparse = {
+		size,
+		slice(start: number, end: number) {
+			calls.push([start, end]);
+			return new Blob([new Uint8Array(end - start)]);
+		},
+	} as File;
+	const page = { id, request: crypto.randomUUID(), start: size - 42, count: 42 };
+	const request = t.mock.method(globalThis, "fetch", async (_: unknown, init: RequestInit) => {
+		assert.equal(init.credentials, "omit");
+		assert.equal(init.redirect, "error");
+		assert.equal(init.mode, "same-origin");
+		assert.equal(init.cache, "no-store");
+		assert.equal(init.method, "PUT");
+		assert.equal((init.body as Blob).size, 42);
+		assert.equal(new Headers(init.headers).get("Authorization"), "Bearer synthetic");
+		return new Response(null, { status: 204 });
+	});
+	await assert.rejects(sendPage(sparse, { ...page, count: 43 }, async () => path(), fresh()));
+	await assert.rejects(sendPage(sparse, { ...page, start: 1, count: sharePage }, async () => path(), fresh()));
+	assert.deepEqual(calls, []);
+	await sendPage(
+		sparse,
+		page,
+		async (r) => {
+			assert.deepEqual(r, { ...page, write: true });
+			return path();
+		},
+		fresh(),
+	);
+	assert.deepEqual(calls, [[size - 42, size]]);
+	assert.equal(request.mock.callCount(), 1);
+});
+
+test("read exact unaligned range, deny wrong status, identity, short, long or encoded pages", async (t) => {
+	Object.defineProperty(globalThis, "location", { configurable: true, value: { origin: "https://example.invalid" } });
+	Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { getItem: () => "synthetic" } });
+	const start = size - 9,
+		count = 8;
+	const range = `bytes ${start}-${start + count - 1}/${size}`;
+	const file = relayTrack(share, "fixture", async () => path()).file!;
+	let mode = "ok";
+	t.mock.method(globalThis, "fetch", async (_: unknown, init: RequestInit) => {
+		assert.equal(new Headers(init.headers).get("Range"), `bytes=${start}-${start + count - 1}`);
+		return new Response(new Uint8Array(mode === "long" ? 9 : mode === "short" ? 7 : count), {
+			status: mode === "full" ? 200 : 206,
+			headers: {
+				"Content-Range": mode === "wrong" ? "wrong" : range,
+				ETag: mode === "etag" ? "wrong" : `"${id}"`,
+				"Content-Encoding": mode === "compressed" ? "gzip" : "identity",
+			},
+		});
+	});
+	assert.equal((await file.read(start, count, fresh())).length, count);
+	for (mode of ["long", "short", "full", "wrong", "etag", "compressed"])
+		await assert.rejects(file.read(start, count, fresh()));
+});

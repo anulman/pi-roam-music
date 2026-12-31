@@ -2,6 +2,7 @@ import type { SessionId } from "@earendil-works/pi-roam/v1";
 import type { JukeCommand, JukeView, SharedTrack } from "./commands/jukebox.ts";
 import type { Listener } from "./driver-contract.ts";
 import type { Library, Track } from "./provider.ts";
+import type { Relay } from "./relay.ts";
 
 export type Action = Omit<JukeCommand, "lease" | "seq" | "revision" | "epoch">;
 export function command({ lease, seq, revision, epoch }: JukeView, action: Action): JukeCommand {
@@ -14,9 +15,9 @@ export function selection(view: JukeView) {
 	const row = view.queue[view.index];
 	if (row) return { ...view, key: occurrence(row), duration: row.duration };
 }
-export type Listening = { session: SessionId; pairs: Pairings; output: Listener; view: JukeView };
+export type Listening = { session: SessionId; pairs: Pairings; output: Listener; view: JukeView; relay?: Relay };
 
-export type ReturnCue = { session: SessionId; view: JukeView; track: Track };
+export type ReturnCue = { session: SessionId; view: JukeView; track: Track; relay?: Relay };
 export function sameCue(before: JukeView, current: JukeView) {
 	const row = current.queue[current.index];
 	return (
@@ -32,6 +33,7 @@ export function unchanged(before: JukeView, current: JukeView) {
 export class Pairings {
 	tab = crypto.randomUUID();
 	privateView = false;
+	shareMessage = "";
 	viewedFrom?: string;
 	#pairs = new Map<string, { title: string; track: Track }>();
 	publish(tracks: readonly Track[], revision: number) {

@@ -98,6 +98,7 @@ export interface Driver extends EventTarget {
 	supports?(mime: string, source: "blob" | "range"): boolean;
 	listen?(view: TransportView, prior?: Listener): Listener | undefined;
 	acceptsFlac?(header: Uint8Array): boolean;
+	voiceOutput?(): "solo" | "shared" | "pending" | "held" | "idle";
 	preparedRoute?(): Snapshot["route"];
 	position?(view: Clock, duration: number, now: number): number;
 	snapshot(): Snapshot;
