@@ -54,7 +54,7 @@ With matching builds, **Start Voice** prepares shared audio automatically. Music
 
 Music uses the two speech flags in `badlogic.voice/activity` v1. On a shared route Audio targets 20% gain while either speaker is active and restores normal gain after both are quiet for 350 ms. Activity carries no audio or text. Voice activity never sends Talk, Play or Resume.
 
-Music gives the verified Pi Roam Audio driver display labels and revocable access to the selected queue entry and its neighbors. During playback, Audio can read one page of up to 256 KiB for each adjacent FLAC entry. Only the selected track plays. Audio owns the single main-window player and its Media Session. Local files, personal server tracks and supported Dropbox FLAC streams need no plugin worker or host extension. Provider credentials remain in Music. The Pi server never receives media. These checks govern access among trusted plugins on the same page. They do not sandbox plugins.
+Music gives the verified Pi Roam Audio driver display labels and revocable access to the selected queue entry and its neighbors. During playback, Audio can read one page of up to 256 KiB for each adjacent FLAC entry. Only the selected track plays. Audio owns the single main-window player and its Media Session. Local files, personal server tracks and supported Dropbox FLAC streams need no plugin worker or host extension. Provider credentials remain in Music. Private playback sends no recording to the Pi server. If you [share a recording](#share-a-recording), Pi relays the requested bytes. These checks govern access among trusted plugins on the same page. They do not sandbox plugins.
 
 ## Private queue
 
@@ -89,7 +89,7 @@ Open the same Music panel from the music note or **Jukebox** in a session. When 
 
 After a server restart the session is paused. Pair your tracks if needed and tap **Play here**. The server saves progress about every five seconds while playing. An abrupt shutdown can lose that much progress. Rapid seeks update playback immediately, but the server saves about one target per second. A crash mid-seek can lose the last jump, however far you moved. To save the latest position, choose **Stop for everyone** before shutting down. If server storage fails, recent edits may not survive a restart. Check the queue after storage recovers and retry a failed Clear.
 
-Choose the matching recording from your own library for each entry, then tap **Play here**. Imported entries are paired in the importing tab. Identical titles never count as a match. Other devices can watch the session clock without playing. **Pause here** leaves the session on this device only. A spoken Pause cannot reliably identify your device: use **Pause here**, not **Stop for everyone**. After leaving, use **Play here** to rejoin at the current position. This replaces personal playback without editing your private queue.
+Choose a matching recording from your own library or use a [shared recording](#share-a-recording), then tap **Play here**. Imported entries are paired in the importing tab. Identical titles never count as a match. Other devices can watch the session clock without playing. **Pause here** leaves the session on this device only. A spoken Pause cannot reliably identify your device: use **Pause here**, not **Stop for everyone**. After leaving, use **Play here** to rejoin at the current position. This replaces personal playback without editing your private queue.
 
 By default even viewers who cannot send chat messages can change tracks, seek, reorder the session queue or stop everyone. To restrict this in the current session, an administrator can ask the agent to limit viewers to listening and confirm **Approve: Limit viewers to listening** on the request card. To restore access, request **Approve: Allow viewers to manage music**. Only an administrator’s explicit confirmation changes the policy. No viewer needs chat access to listen.
 
@@ -101,11 +101,36 @@ Viewing a different session doesn’t move playback. For example, while listenin
 
 Music reads a short prefix of a local file. A server may need to send a range or even the whole track (up to 64 MiB) before you hear anything, and may count the request as a play even if you cancel. Bravo can briefly show a buffering listener and disable **Reset** during admission.
 
-There is only one player. If decoding or browser permission fails after Bravo takes over, Music won’t restart Alpha on its own. **Resume Alpha** rejoins at the current position if you still have access and the same recording is selected and paired. Otherwise, reopen Alpha to check the queue. During loading, the lock screen may show paused. Pause or Stop cancels startup if the OS delivers the action. Use **Pause here** in the panel if in doubt.
+There is only one player. If decoding or browser permission fails after Bravo takes over, Music won’t restart Alpha on its own. **Resume Alpha** rejoins at the current position if you still have access and the same recording is selected and still available. Otherwise, reopen Alpha to check the queue. During loading, the lock screen may show paused. Pause or Stop cancels startup if the OS delivers the action. Use **Pause here** in the panel if in doubt.
 
 To revoke temporary chat access, return to the music note in the chat where you granted it.
 
 If all listeners disconnect, the clock freezes. After a brief interruption a previously playing tab may follow a new selection if access is still valid and that entry is already paired. Otherwise check your pairing and tap **Play here**. Reloading loses this tab's pairings. A shared queue is not a backup of your library.
+
+### Share a recording
+
+Only share a file you have permission to distribute. **The Pi host and everyone who can read the session while sharing is active can save the whole file**, including embedded tags and artwork. This includes new readers. Revocation stops future requests, not copies already delivered.
+
+1. Choose an audio file in **Files on this device**. Select its entry in the session queue and check the local pairing. Direct connections to Dropbox and personal servers cannot publish recordings.
+2. If you can manage the queue, tap **Share recording**. Check the filename and session, then tap **Share for 30 minutes**. The panel shows when access ends. This does not start playback.
+3. Keep the sender tab open and connected. You can close the player panel. If the browser suspends the page, listeners may stall. A request for missing bytes can wait up to 15 seconds on the host. On a slow connection, pair an independent copy instead.
+4. To end access early, tap **Stop sharing**. The sender or a session administrator can do this. **Pause here** and **Stop for everyone** control playback, not file access.
+
+Access expires 30 minutes after approval, **even during playback**. The recording can be longer. Sharing does not renew automatically. Closing or disconnecting the sender, signing out, removing the entry, losing publishing permission, or restarting Pi can end sharing sooner. To continue, share again and ask listeners to tap **Play here**. The queue title stays until removed.
+
+### Listen without a private library
+
+Open the session and tap **Play here** for a shared entry. You need read access, not permission to send messages, a connected library or an agent grant. If you already paired your own recording, Music uses it first. It never guesses a match from the title. If the sender stops sharing, Music does not automatically substitute a different recording.
+
+Sharing works with local audio files even if this browser cannot play them. Music currently streams FLAC and standard PCM WAV on browsers with compatible FLAC playback. WAV needs a 44-byte RIFF header and signed 16- or 24-bit mono or stereo samples at 8, 16, 22.05, 24, 32, 44.1 or 48 kHz. Extra chunks such as LIST, extensible or floating-point WAV and RF64 are not supported for streaming. Audio reads PCM at its original bitrate and prepares it locally for playback. For other formats, pair a playable local copy.
+
+If a solo Voice call or a different output format blocks playback, pause locally and turn Voice off. Start the recording first, then start Voice again. Music never restarts the microphone.
+
+### Transfer limits
+
+There is no 64 MiB relay file limit or full upload step. Music requests bytes on demand over the existing authenticated Pi connection. A seek may request the same bytes again. Listening through a recording can transfer the whole file or more. The sender supplies missing pages; the host sends a copy to each reader. Music never places a reusable download link in the queue.
+
+Pi keeps up to eight 256 KiB pages in memory per share, even for small files. It combines concurrent requests for the same missing page and can request four missing pages at once per share. The host allows one share per session and eight at once, for up to 16 MiB of cached recording data plus in-flight requests and playback buffers. At capacity it refuses new shares instead of evicting active ones. A busy reader can retry by tapping **Play here**.
 
 ## Ask the agent
 
@@ -127,7 +152,7 @@ Existing valid saved permissions work even if the previous allowance ran out. If
 
 Original MIT plugin, distributed from the Pi Speech Music 0.9.1 sources for Pi Roam 1.12.0. No runtime npm dependencies. Uses `preferenceSection`, `composerPart`, `toolCard`, `Http`, `RolePersons`, Chord remotes and the main worker's `HarnessPlugins` extension. Tested against the Pi-distributed 1.12.0 API, Node 26.15.1. No host files are patched.
 
-Installing a plugin grants it access to your Pi. Adding a source in **Plugins → Add plugin** affects the whole Pi, not just one workspace. Wait until calls are idle: applying web changes remounts every open page. Reload after installation to get the new content policy. Audio permits `blob:` media. Music permits connections to the Dropbox API and content hosts. It does not allow third-party scripts. Selected files and plaintext credentials stay in the browser; Dropbox receives its own authorization requests. Other trusted same-origin plugins share the page's privileges. Provider requests go to the selected provider. Don't enter credentials in chat. The player does not persist the library or audio. Shared tool results are subject to conversation retention.
+Installing a plugin grants it access to your Pi. Adding a source in **Plugins → Add plugin** affects the whole Pi, not just one workspace. Wait until calls are idle: applying web changes remounts every open page. Reload after installation to get the new content policy. Audio permits `blob:` media. Music permits connections to the Dropbox API and content hosts. It does not allow third-party scripts. Selecting files does not upload them. Only an explicit recording share lets the host relay their contents. Provider credentials are not shared with listeners or the host. Dropbox receives its own authorization requests. Other trusted same-origin plugins share the page's privileges. Provider requests go to the selected provider. Don't enter credentials in chat. The player does not persist the library or audio. Shared tool results are subject to conversation retention.
 
 To remove the saved preference before rolling back, revoke remembered music access and select Forget Dropbox first. Otherwise the encrypted record can be used again by a compatible release. To roll back, disconnect in Music, revoke provider access if needed, then remove the source from Plugins and reload. No database migration is needed.
 
