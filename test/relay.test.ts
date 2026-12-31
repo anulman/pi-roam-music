@@ -449,20 +449,13 @@ test("revoke during a pending probe cannot leave an alert on the next recording"
 	assert(!player.listener && !player.candidate);
 	assert(!out.commands.some((c) => c.type === "play"));
 });
-for (const cmd of ["pause", "talk"] as const)
-	test(`one-time ${cmd} leaves only this listener without a library`, () => {
-		const { player, out } = fixture();
-		assert(player.join(session, view));
-		player.follow(player.listener!, view, 0);
-		assert(!player.localCue("reader", "other" as SessionId));
-		assert(!player.localCue("other", session));
-		const cue = player.localCue("reader", session);
-		assert(cue);
-		for (const op of ["next", "previous", "resume"] as const) assert(!player.localAction("reader", session, cue, op));
-		assert.equal(out.snapshot().phase, "playing");
-		assert(player.localAction("reader", session, cue, cmd));
-		assert.equal(out.snapshot().phase, "idle");
-		assert(!player.listener);
-		assert(!player.localCue("reader", session));
-		assert(!player.localAction("reader", session, cue, "resume"));
-	});
+test("private controls never target a shared listener", () => {
+	const { player, out } = fixture();
+	assert(player.join(session, view));
+	player.follow(player.listener!, view, 0);
+	assert.equal(player.localCue("reader", session), undefined);
+	for (const cmd of ["next", "previous", "resume", "pause", "talk"] as const)
+		assert(!player.localAction("reader", session, "stale", cmd, true));
+	assert.equal(out.snapshot().phase, "playing");
+	assert(player.listener);
+});

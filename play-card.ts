@@ -7,13 +7,21 @@ export function authorizePlayCard(player: Player, devices: ClientDevices, scope:
 	const offer = (target: DeviceScope) => {
 		if (scope.session !== target.session || scope.conversation !== target.conversation || !allowed()) return;
 		const { queue, phase, generation, seekToken } = player;
-		if (!queue.entries.length || phase === "playing" || phase === "loading" || phase === "buffering") return;
+		if (
+			player.hasPlayback ||
+			!queue.entries.length ||
+			phase === "playing" ||
+			phase === "loading" ||
+			phase === "buffering"
+		)
+			return;
 		const revision = queue.revision;
 		let used = false;
 		return (event: Event) => {
 			if (used || !event.isTrusted || event.type !== "click" || document.visibilityState !== "visible" || !allowed())
 				return false;
 			if (
+				player.hasPlayback ||
 				player.generation !== generation ||
 				player.queue !== queue ||
 				queue.revision !== revision ||

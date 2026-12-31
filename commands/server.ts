@@ -22,13 +22,13 @@ import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { approvedAudio } from "../audio-source.ts";
 import { declare } from "../debug-server.ts";
 import { allowProviders } from "../http.ts";
+import { serveOrigin } from "../origin-server.ts";
 import { AudioSource } from "../output-registry.ts";
 import { music, remembered } from "../plugin.ts";
 import { Grant } from "./access.ts";
 import { libraryId } from "./consent.ts";
 import { AccessOffer, AccessSender, MusicPermissions, MusicReceiver, MusicSender, type Saved } from "./contract.ts";
 import { serveJukebox } from "./jukebox-server.ts";
-import { localControls } from "./local-controls.ts";
 import { offers } from "./offers.ts";
 import { channels, personal } from "./queue.ts";
 import { SessionStore } from "./session-store.ts";
@@ -139,7 +139,20 @@ export default defineFacet((host, self) => {
 		},
 	);
 	const players = channels();
-	const local = localControls(host);
+	const grants = new Map<
+		string,
+		{ tab: string; incarnation: string; signIn: string | undefined; person: string; allowed: () => boolean }
+	>();
+	serveOrigin(host, (session, conversation, person, signIn, incarnation, tab) => {
+		const grant = grants.get(key(session, conversation));
+		return (
+			grant?.tab === tab &&
+			grant.person === person &&
+			grant.signIn === signIn &&
+			grant.incarnation === incarnation &&
+			grant.allowed()
+		);
+	});
 	let ledger: Ledger | undefined;
 	const jukebox = serveJukebox(host, self, () => {
 		if (!ledger) throw new Error("Jukebox policy unavailable");
@@ -232,9 +245,9 @@ export default defineFacet((host, self) => {
 	);
 	host.serve(
 		MusicReceiver,
-		({ session, conversation }, principal, _access, self) => {
+		({ session, conversation, tab }, principal, _access, self) => {
 			if (principal.kind !== "person") throw forbidden("Personal player only");
-			const person = principal.person;
+			const { person, signIn } = principal;
 			const destination = key(session, conversation);
 			const chat = self.get(ChatGuard, { session, caller: callerKey(principal) });
 			const persons = self.get(RolePersons, { workspace: PI_WORKSPACE }).persons;
@@ -246,6 +259,7 @@ export default defineFacet((host, self) => {
 			let saved: Saved | undefined;
 			let current: (() => boolean) | undefined;
 			function close() {
+				if (receiver) grants.delete(destination);
 				receiver?.close();
 				receiver = undefined;
 				if (saved && ledger?.active.get(digest(saved.id)) === revoke) ledger.active.delete(digest(saved.id));
@@ -258,14 +272,14 @@ export default defineFacet((host, self) => {
 				!revoked.value &&
 				personal(persons.value, person) &&
 				(!saved || (!!ledger && matches(saved.library) && !!current?.()));
-			function attach(record?: Saved, create = false) {
+			function attach(incarnation: string, record?: Saved, create = false) {
 				if (receiver || !allowed() || players.has(destination)) return false;
 				if (record && !matches(record.library)) return false;
 				current = record && ledger?.open(record, person, session, destination, create);
 				if (record && !current?.()) return false;
 				saved = record;
 				receiver = players.connect(destination, allowed, (id) => pending.set(id), new Grant());
-				if (receiver) local.clear(session, conversation, person);
+				if (receiver) grants.set(destination, { person, tab, incarnation, signIn, allowed });
 				if (receiver && saved) ledger?.active.set(digest(saved.id), revoke);
 				return !!receiver;
 			}
@@ -279,9 +293,9 @@ export default defineFacet((host, self) => {
 				guard: self.derive([chat.identity], ([value]) => value),
 				pending: self.derive([pending], ([id]) => id),
 				revoked: self.derive([revoked], ([flag]) => flag),
-				enable: async () => attach(),
-				remember: async (record) => attach(record, true),
-				restore: async (record) => attach(record),
+				enable: async (_, ctx) => attach(ctx.incarnation),
+				remember: async (record, ctx) => attach(ctx.incarnation, record, true),
+				restore: async (record, ctx) => attach(ctx.incarnation, record),
 				reply: async ({ id, value }) => receiver?.reply(id, value) ?? false,
 				take: async ({ id }) => receiver?.take(id) ?? null,
 			};
@@ -292,16 +306,9 @@ export default defineFacet((host, self) => {
 		MusicSender,
 		({ conversation }, _principal, { session }) => ({
 			request: (command, ctx) => players.request(key(session, conversation), command, ctx.abortSignal),
-			dispatch: (command, ctx) => players.dispatch(key(session, conversation), command, ctx.abortSignal),
-			control: async ({ cmd, author }, ctx) => {
-				const chat = key(session, conversation);
-				if (ctx.abortSignal?.aborted) return false;
-				if (players.has(chat)) return players.dispatch(chat, { cmd }, ctx.abortSignal);
-				return local.request(session, conversation, author, cmd === "play" ? "resume" : cmd);
-			},
+			select: ({ query }, ctx) => players.select(key(session, conversation), query, ctx.abortSignal),
 		}),
 		{
-			accepts: { 2: {} },
 			admit: (_params, who) =>
 				constant(who.kind === "worker" ? allow({ session: who.session }) : deny("Session workers only")),
 		},

@@ -2,9 +2,11 @@
 
 Play your own audio in Pi Roam. Choose files in your personal settings, then control playback from the music note beside the composer microphone. No account or API key is required for local files.
 
+Existing-playback requests need a Roam build with generic submission hooks (not stock 1.12.0) and [Devices v0.1.1](https://github.com/anulman/pi-roam-devices/tree/e3d1ae42e9cd94b381cbd621c9a03d87efeeb290). Install Devices separately at that commit. Neither is required for the direct music note.
+
 ## Install
 
-Music requires [Pi Roam Audio](https://github.com/anulman/pi-roam-audio) for all playback, including local files. Stop Voice before changing plugins. In Pi Roam 1.12, choose **Plugins → Add plugin**. Install and enable Audio first, then Music. Replace `FULL_COMMIT_SHA` with the exact Music commit you reviewed.
+Music requires [Pi Roam Audio](https://github.com/anulman/pi-roam-audio) for all playback, including local files. Stop Voice before changing plugins. In Pi Roam 1.12, choose **Plugins → Add plugin**. Install and enable Audio first, then optional Voice, then Music. Remove in reverse order, one at a time. Reload all pages and ensure workers use matching contracts. Replace `FULL_COMMIT_SHA` with the exact Music commit you reviewed.
 
 ```text
 https://github.com/anulman/pi-roam-audio@eceea51d9f436ddcb8ccbe20f64cd8d8a24ecc9d
@@ -18,7 +20,7 @@ If an administrator makes Music required, Roam also requires Audio. Install Audi
 Voice is optional. With no Voice or with stock Voice, use **Play**. For shared playback and speech ducking, install the matching [Voice build](https://github.com/anulman/pi-roam-voice) instead of stock Voice:
 
 ```text
-https://github.com/anulman/pi-roam-voice@f09eef788918d4f8a53b0d74f0649499b51e4db5
+https://github.com/anulman/pi-roam-voice@1eecb506b7e32e122416e1058689b544d3b72514
 ```
 
 Developers who need a different player can [pair a custom driver in a private build](./LOCAL-DRIVER.md). Stock Music does not accept arbitrary local plugins.
@@ -27,7 +29,7 @@ Developers who need a different player can [pair a custom driver in a private bu
 
 Open the music note to check available speakers. This does not start playback or request microphone access. **Audio output** shows a speaker name only when the current renderer confirms a named destination. **System default** means the player has no verified name. It cannot tell you whether the system is using headphones. During playback, expand the row to choose a supported speaker or tap **Open system picker** where available. If your browser exposes neither, use the system’s audio controls. If restoring a previous speaker failed, select a speaker again and then press Play. Choosing a speaker never restarts playback.
 
-When you’ve allowed library access for this chat, you can ask for a **Play** button in the conversation. The button needs a nonempty, idle or paused queue and a tap in this tab. If you change the queue or revoke access, an old button can’t start a different selection.
+Use **Play** on the player to start a new queue. A chat request without a title can only resume a previously played selection; see [Ask the agent](#ask-the-agent).
 
 ## Try it
 
@@ -134,11 +136,13 @@ Pi keeps up to eight 256 KiB pages in memory per share, even for small files. It
 
 ## Ask the agent
 
-### Control existing playback once
+### Control existing playback
 
-The music note and system media controls work without granting a chat access to your library. If no private player is paired with this chat, a request to resume, pause, pause to talk, skip or go back can show a one-time button. Tap it in the open chat on the listening device within 30 seconds. No tap means no playback change. Pi does not know which window sent a message. A card needs a single eligible player for the requesting person in that chat and permission to send messages. Switching players, leaving the page during confirmation, or opening the chat on another eligible player can cancel it. If unavailable, use the music note directly. Never assume a missing receipt means the command failed.
+Ask by text, prompt template or Voice to pause, pause to talk, or resume a private track already played on this page. Play without a title means resume, never start a saved queue. **No library grant or second tap is required for those actions.** The agent interprets your message and may misunderstand it. This is not speaker verification. Disconnect in Devices to disable these requests. The music note and system controls still work.
 
-A resume button needs a track previously playing on this page, not just a saved queue. Play without a title acts as resume on the one-time path. For a session jukebox, only pause and pause to talk are local here. Both leave that listener without stopping other devices. Tap **Play here** to rejoin. The card cannot change the shared queue, reveal filenames, or start a new queue.
+Use one visible composer on the listening page. The page’s private player spans chats. A request requires a fresh signed-in message, Send access, the same Devices attachment and the unchanged player in that exact document. It expires after 15 seconds. Switching tabs, seeking, an overlapping request, a delayed agent or sending before attachment can leave the command unconfirmed. No other player or chat card substitutes. Check playback rather than repeating a command automatically. A delivered command cannot be recalled by Stop.
+
+Next and previous also require library permission in that same chat on that same page. Search, queue edits and explicitly requesting a new track by title are separate operations on the library you granted, which can be on another page. Disconnecting Devices is not library revocation. For shared playback use the jukebox controls.
 
 ### Allow private library access
 
@@ -150,7 +154,7 @@ If the page briefly loses its connection to Pi, track reads stop. Music can cont
 
 Remembered Dropbox playback needs the same uninterrupted library authorization, and an agent-started track also needs the same chat grant. Reconnecting never presses Play. On reconnect, Music rechecks remembered access before accepting new commands. A one-visit grant does not reconnect. If the player did not reply, the command may still have run. Check the current track and queue before asking again.
 
-Open **Settings → Music** and select **Revoke library access** or **Revoke remembered library access**. Saved access can be revoked there even without a connected library. This ends sharing, agent control and agent-started playback. It does not disconnect Dropbox or erase the queue. To stop playback and clear the queue, disconnect. Revoke cannot remove messages already sent. If revocation cannot be confirmed, close other tabs and check the connection to Pi.
+Open **Settings → Music** and select **Revoke library access** or **Revoke remembered library access**. Saved access can be revoked there even without a connected library. This ends library sharing, granted actions and grant-dependent playback. To disable same-page pause, talk and resume as well, disconnect in Devices. It does not disconnect Dropbox or erase the queue. To stop playback and clear the queue, disconnect. Revoke cannot remove messages already sent. If revocation cannot be confirmed, close other tabs and check the connection to Pi.
 
 Ask by text or voice for a uniquely named track, a filtered album in track order, or queue changes. An accepted playback command means the browser player agreed to act, not that sound reached your device. If the player refuses a command, check the music note on the listening device. No second microphone or transcript inspection. There is no cumulative search or queue allowance. Each response shows at most 20 tracks. Ask for specific music, not a library inventory. Music keeps temporary IDs for the 1,000 most recently shown tracks. Older IDs expire, as do all IDs on reconnect. An expired ID cannot target another track.
 
@@ -158,7 +162,7 @@ Existing valid saved permissions work even if the previous allowance ran out. If
 
 ## Installation and verification
 
-Original MIT plugin, distributed from the Pi Speech Music 0.9.1 sources for Pi Roam 1.12.0. No runtime npm dependencies. Uses `preferenceSection`, `composerPart`, `toolCard`, `Http`, `RolePersons`, Chord remotes and the main worker's `HarnessPlugins` extension. Tested against the Pi-distributed 1.12.0 API, Node 26.15.1. No host files are patched.
+Original MIT plugin, distributed from the Pi Speech Music 0.9.1 sources for Pi Roam 1.12.0. No runtime npm dependencies. Uses `preferenceSection`, `composerPart`, `toolCard`, `Http`, `RolePersons`, Chord remotes and the main worker's `HarnessPlugins` extension. This local candidate targets the reviewed generic submission API on Node 26.15.1. No host files are patched.
 
 Installing a plugin grants it access to your Pi. Adding a source in **Plugins → Add plugin** affects the whole Pi, not just one workspace. Wait until calls are idle: applying web changes remounts every open page. Reload after installation to get the new content policy. Audio permits `blob:` media. Music permits connections to the Dropbox API and content hosts. It does not allow third-party scripts. Selecting files does not upload them. Only an explicit recording share lets the host relay their contents. Provider credentials are not shared with listeners or the host. Dropbox receives its own authorization requests. Other trusted same-origin plugins share the page's privileges. Provider requests go to the selected provider. Don't enter credentials in chat. The player does not persist the library or audio. Shared tool results are subject to conversation retention.
 

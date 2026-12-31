@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { getEventListeners } from "node:events";
 import test from "node:test";
-import type { SessionId } from "@earendil-works/pi-roam/v1";
-import { visibleTap } from "../commands/tap.ts";
+import type { PersonId, SessionId } from "@earendil-works/pi-roam/v1";
+import { stamp } from "../origin-web.ts";
 import { Player } from "../player.ts";
 import { bind } from "./fixture.ts";
 
@@ -38,10 +37,12 @@ test("one local action cannot search, edit, start a fresh queue or act for anoth
 	assert(player.localAction("owner", session, cue()!, "resume"));
 	assert.equal(out.state.phase, "playing");
 	assert(!player.localAction("owner", session, current, "next"));
-	assert(player.localAction("owner", session, cue()!, "next"));
+	assert(!player.localAction("owner", session, cue()!, "next"));
+	assert(player.localAction("owner", session, cue()!, "next", true));
 	assert.equal(player.track?.title, "blue");
 	assert(!player.localAction("owner", session, cue()!, "next"));
-	assert(player.localAction("owner", session, cue()!, "previous"));
+	assert(!player.localAction("owner", session, cue()!, "previous"));
+	assert(player.localAction("owner", session, cue()!, "previous", true));
 	assert.equal(player.track?.title, "red");
 });
 for (const agent of [true, false])
@@ -107,63 +108,89 @@ for (const op of [
 		assert.equal(out.commands.length, before);
 	});
 
-for (const outcome of ["approve", "hidden", "hide-return", "pagehide", "reject"])
-	test(`pending tap ${outcome} before claim reply`, async () => {
-		const { player, cue, out } = setup();
+for (const change of ["attachment", "grant", "revoke", "seek", "stop", "restart", "change-back", "ok"] as const)
+	test(`one-use origin stamp: ${change}`, () => {
+		const { player, out } = setup();
 		player.play();
 		player.pause();
-		const id = cue()!;
-		const page = new EventTarget();
-		const doc = Object.assign(new EventTarget(), { visibilityState: "visible" as DocumentVisibilityState });
-		let settle!: (yes: boolean) => void;
-		const grant = new Promise<boolean>((ok) => {
-			settle = ok;
-		});
-		const result = visibleTap(
+		const page = crypto.randomUUID();
+		let valid = true;
+		let grant: string | undefined = crypto.randomUUID();
+		const pending = stamp(
+			player,
+			"owner" as PersonId,
+			session,
 			page,
-			doc,
+			{ attachment: crypto.randomUUID(), valid: () => valid },
 			() => grant,
-			() => (player.localAction("owner", session, id, "resume") ? "accepted" : "refused"),
 		);
-		if (outcome === "pagehide") page.dispatchEvent(new Event("pagehide"));
-		if (outcome === "hidden" || outcome === "hide-return") {
-			doc.visibilityState = "hidden";
-			doc.dispatchEvent(new Event("visibilitychange"));
-			if (outcome === "hide-return") {
-				doc.visibilityState = "visible";
-				doc.dispatchEvent(new Event("visibilitychange"));
-			}
+		assert(pending);
+		assert.deepEqual(Object.keys(pending.hint).sort(), ["attachment", "grant", "nonce", "page"]);
+		if (change === "attachment") valid = false;
+		if (change === "revoke") player.revokeAccess();
+		if (change === "grant") grant = undefined;
+		if (change === "seek") player.seek(42, player.seekToken);
+		if (change === "stop") out.dispatch({ type: "stop" });
+		if (change === "restart") {
+			player.play();
+			player.pause();
 		}
-		settle(outcome !== "reject");
-		assert.equal(await result, outcome === "approve" ? "accepted" : undefined);
-		assert.equal(out.snapshot().phase, outcome === "approve" ? "playing" : "paused");
-		assert.equal(getEventListeners(page, "pagehide").length, 0);
-		assert.equal(getEventListeners(doc, "visibilitychange").length, 0);
+		if (change === "change-back") {
+			out.report("loading");
+			out.report("paused");
+		}
+		const before = out.commands.length;
+		assert.equal(pending.apply("resume"), change === "ok");
+		if (change !== "ok") assert.equal(out.commands.length, before);
+		valid = true;
+		grant = pending.hint.grant;
+		assert(!pending.apply("resume"));
 	});
 
-test("a stalled claim clears the pending card and a late approval never plays", async (t) => {
-	t.mock.timers.enable({ apis: ["setTimeout"] });
-	const { player, out, cue } = setup();
+test("a stamp with no library grant controls only the same playing cue, not selection", () => {
+	const { player, out } = setup();
+	const person = "owner" as PersonId;
+	const device = { attachment: crypto.randomUUID(), valid: () => true };
+	const page = crypto.randomUUID();
+	const take = () => stamp(player, person, session, page, device, () => undefined);
+	assert(!take());
 	player.play();
-	player.pause();
-	const key = cue()!;
-	const page = new EventTarget();
-	const doc = Object.assign(new EventTarget(), { visibilityState: "visible" as const });
-	let settle!: (yes: boolean) => void;
-	const grant = new Promise<boolean>((ok) => {
-		settle = ok;
-	});
-	const pending = visibleTap(
-		page,
-		doc,
-		() => grant,
-		() => (player.localAction("owner", session, key, "resume") ? "accepted" : "refused"),
-	);
-	t.mock.timers.tick(4000);
-	assert.equal(await pending, undefined);
-	assert.equal(getEventListeners(page, "pagehide").length, 0);
-	assert.equal(getEventListeners(doc, "visibilitychange").length, 0);
-	settle(true);
-	await grant;
-	assert.equal(out.snapshot().phase, "paused");
+	const rejected = take();
+	assert(rejected);
+	assert(!rejected.apply("next"));
+	assert(!rejected.apply("pause"));
+	assert(take()?.apply("talk"));
+	assert.equal(player.phase, "talking");
+	assert(take()?.apply("resume"));
+	assert.equal(out.state.phase, "playing");
+	assert.equal(player.track?.id, "red");
+	const before = take();
+	player.transport(false);
+	player.transport(true);
+	assert(!before?.apply("pause"));
+});
+
+test("expiry on either clock prevents a late delivery", (t) => {
+	const { player, out } = setup();
+	player.play();
+	const take = () =>
+		stamp(
+			player,
+			"owner" as PersonId,
+			session,
+			crypto.randomUUID(),
+			{ attachment: crypto.randomUUID(), valid: () => true },
+			() => undefined,
+		);
+	const wall = take();
+	assert(wall);
+	const later = Date.now() + 16000;
+	t.mock.method(Date, "now", () => later);
+	assert(!wall.apply("pause"));
+	const steady = take();
+	assert(steady);
+	const elapsed = performance.now() + 16000;
+	t.mock.method(performance, "now", () => elapsed);
+	assert(!steady.apply("pause"));
+	assert.equal(out.state.phase, "playing");
 });

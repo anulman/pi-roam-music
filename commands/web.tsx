@@ -26,6 +26,7 @@ type View = Pick<Props, "session" | "conversation" | "person"> & {
 	status: ReactNode;
 	issue: string;
 	bound: boolean;
+	grant: () => string | undefined;
 	prompt: ReactNode;
 };
 export class AccessPanel {
@@ -246,18 +247,15 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 				: undefined;
 	});
 	const devices = useSyncExternalStore(player.subscribe, player.devices);
+	const grant = useCallback(() => {
+		if (!binding || !paired || !active || revoked || !connected.current || !slot.owns(binding.tab)) return;
+		if (binding.intent !== "once" && local.read()?.id !== binding.receipt.id) return;
+		return binding.tab;
+	}, [binding, paired, active, revoked, local]);
 	useLayoutEffect(() => {
-		if (!devices || !binding || !paired || !active || revoked) return;
-		return authorizePlayCard(
-			player,
-			devices,
-			{ session, conversation },
-			() =>
-				connected.current &&
-				slot.owns(binding.tab) &&
-				(binding.intent === "once" || local.read()?.id === binding.receipt.id),
-		);
-	}, [devices, binding, paired, active, revoked, local, player, session, conversation]);
+		if (!devices || !grant()) return;
+		return authorizePlayCard(player, devices, { session, conversation }, () => !!grant());
+	}, [devices, grant, player, session, conversation]);
 	useLayoutEffect(() => {
 		if (!ready || attempted.current) return;
 		attempted.current = true;
@@ -378,16 +376,13 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 			}
 			const command = result.value;
 			if (!checkValue(Control, command)) {
-				const reply = control(command);
+				const reply = command.cmd === "play" && command.query?.trim() ? control(command) : { error: "unavailable" };
 				const accepted = "accepted" in reply;
 				if (accepted) setNote("");
 				else if (player.listener) setNote("This device is listening to a session. Use the session controls.");
 				else if (!player.available) setNote("Private playback is unavailable. Check the player connection.");
 				else if ("error" in reply && reply.error === "no_match") setNote("No matching track.");
 				else if ("error" in reply && reply.error === "ambiguous") setNote("More than one track matched.");
-				else if (command.cmd === "resume" && !player.track) setNote("No private track to resume.");
-				else if (command.cmd === "resume" && ["playing", "loading", "buffering"].includes(player.phase))
-					setNote("This player is not paused.");
 				else setNote("Playback command declined. Check the current track and output.");
 				void overlap((ctx) => active.reply({ id: pending, value: accepted }, ctx));
 				return;
@@ -470,7 +465,17 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 		</>
 	);
 	useLayoutEffect(() =>
-		props.panel.show({ person, session, conversation, card, status, prompt, issue: error || note, bound: !!binding }),
+		props.panel.show({
+			person,
+			session,
+			conversation,
+			card,
+			status,
+			prompt,
+			grant,
+			issue: error || note,
+			bound: !!binding,
+		}),
 	);
 	return null;
 }

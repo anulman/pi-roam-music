@@ -1,7 +1,6 @@
 import {
 	arr,
 	bool,
-	evolve,
 	int,
 	lit,
 	method,
@@ -127,17 +126,17 @@ export const MusicReceiver = music.remote(
 	},
 	{ linger: false },
 );
-const SenderV2 = music.remote("sender-v3", {
-	version: 2,
+export const MusicSender = music.remote("library-sender", {
+	version: 1,
 	params: { conversation: ConversationKey },
 	hostAddress: () => Server(),
 	admission: obj({ session: SessionId }),
 	state: {},
-	methods: { dispatch: method(Control, union([bool(), nul()])), request: method(Request, Reply) },
+	methods: {
+		select: method(obj({ query: str({ min: 1, max: 100 }) }), union([bool(), nul()])),
+		request: method(Request, Reply),
+	},
 });
-export const MusicSender = evolve(SenderV2, (e) =>
-	e.addMethod("control", obj({ cmd: controls.cmd, author: PersonId }), union([bool(), nul(), obj({ card: handle })])),
-);
 
 export const ACCESS_TOOL = "music_access";
 export const AccessRequest = obj({});
@@ -163,17 +162,3 @@ export const AccessOffer = music.remote(
 );
 
 export const LOCAL_TOOL = "speech_music";
-export const LocalOffer = obj({ id: handle, cmd: oneOf("resume", "pause", "talk", "next", "previous") });
-export type LocalOffer = Static<typeof LocalOffer>;
-export const LocalControls = music.remote(
-	"local-controls",
-	{
-		version: 1,
-		params: { session: SessionId, conversation: ConversationKey, tab: handle },
-		hostAddress: () => Server(),
-		admission: obj({}),
-		state: { offer: union([nul(), LocalOffer]) },
-		methods: { arm: method(obj({}), bool()), claim: method(LocalOffer, bool()) },
-	},
-	{ linger: false },
-);

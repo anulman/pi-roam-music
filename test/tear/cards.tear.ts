@@ -18,26 +18,25 @@ const cards = host({
 		player.bindPort("a", () => out);
 		player.connect("a", { name: "Test", tracks: [{ id: "a", title: "A", load: async () => new Blob() }] }, 0);
 		const close = authorizePlayCard(player, devices, scope, () => grant.live);
-		return { player, out, grant, close, linked: true, available: true, queued: false, playing: false };
+		return { player, out, grant, close, linked: true, available: true, queued: false, started: false };
 	},
 	act(s, op) {
 		const { player, grant, out } = s;
 		if (op === "load") {
 			player.execute({ cmd: "replace", ids: ["a", "a"] });
 			s.queued = true;
-			s.playing = false;
+			s.started = false;
 		}
 		if (op === "clear") {
 			player.execute({ cmd: "clear", revision: player.queue.revision });
-			s.queued = s.playing = false;
+			s.queued = s.started = false;
 		}
 		if (op === "start" && s.queued && s.linked) {
 			player.execute({ cmd: "play" });
-			s.playing = true;
+			s.started = true;
 		}
 		if (op === "pause") {
 			player.pause();
-			s.playing = false;
 		}
 		if (op === "close") {
 			s.close();
@@ -52,7 +51,7 @@ const cards = host({
 			s.linked = s.available = false;
 		}
 		const offer = grant.offer(scope);
-		assert(!!offer === (s.available && s.queued && !s.playing), "only-permitted-queue");
+		assert(!!offer === (s.available && s.queued && !s.started), "only-permitted-queue");
 		assert(!grant.offer({ ...scope, conversation: "other" }), "isolate-conversation");
 		assert(!grant.offer({ ...scope, session: "other" }), "isolate-session");
 		if (offer) assert(!offer(new Event("click")), "no-scripted-play");

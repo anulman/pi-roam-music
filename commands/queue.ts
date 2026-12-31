@@ -1,4 +1,4 @@
-import { checkValue, type Static } from "@earendil-works/pi-roam/v1";
+import { checkValue } from "@earendil-works/pi-roam/v1";
 import type { Grant } from "./access.ts";
 import { type Command, Control, type Reply, type Request } from "./contract.ts";
 
@@ -72,11 +72,11 @@ export function channels() {
 				},
 			};
 		},
-		async dispatch(key: string, command: Static<typeof Control>, signal?: AbortSignal) {
+		async select(key: string, query: string, signal?: AbortSignal) {
 			const receiver = active.get(key);
 			if (!receiver?.allowed() || receiver.pending || signal?.aborted) return false;
-			if (command.query !== undefined && (command.cmd !== "play" || !command.query.trim())) return false;
-			const receipt = await post(receiver, command, signal);
+			if (!query.trim()) return false;
+			const receipt = await post(receiver, { cmd: "play", query }, signal);
 			return typeof receipt === "boolean" ? receipt : null;
 		},
 		async request(key: string, command: Request, signal?: AbortSignal): Promise<Reply> {

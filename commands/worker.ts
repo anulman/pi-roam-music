@@ -1,7 +1,25 @@
-import { contribute, defineFacet, obj, opt, SessionId } from "@earendil-works/pi-roam/v1";
-import { conversationKey, inputAuthor } from "@earendil-works/pi-roam/v1/harness";
-import { type ConversationId, chord, defineExtension, type Tx, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
-import { answered, defineTool, HarnessPlugins } from "@earendil-works/pi-roam/v1/worker/harness";
+import { type Context, contribute, defineFacet, obj, opt, plugin, SessionId } from "@earendil-works/pi-roam/v1";
+import { conversationKey, inputAuthor, inputChat, inputMentions } from "@earendil-works/pi-roam/v1/harness";
+import {
+	type ConversationId,
+	chord,
+	defineExtension,
+	type Harness,
+	InboxDoc,
+	LiveDoc,
+	type ToolExecutionApi,
+	type Tx,
+	WorkerRuntime,
+} from "@earendil-works/pi-roam/v1/worker";
+import {
+	answered,
+	defineTool,
+	HarnessPlugins,
+	SessionHarness,
+	SessionSettings,
+} from "@earendil-works/pi-roam/v1/worker/harness";
+import * as sessions from "@earendil-works/pi-roam/v1/worker/sessions";
+import { OriginDispatch, uuid } from "../origin.ts";
 import { music } from "../plugin.ts";
 import {
 	ACCESS_TOOL,
@@ -17,6 +35,93 @@ import {
 } from "./contract.ts";
 import { isPolicy, JUKE_TOOL, JukeProposal, JukeRequest } from "./jukebox.ts";
 
+const Devices = plugin("anulman.devices").registry<
+	never,
+	{
+		matches(api: ToolExecutionApi, ctx: Context, target: { attachment: string }): Promise<boolean>;
+	}
+>("origin", { version: 1 });
+type Ticket = Omit<sessions.AcceptedSubmission, "kind" | "value"> & {
+	durable: Harness;
+	page: string;
+	nonce: string;
+	attachment: string;
+	grant?: string;
+	expires: number;
+};
+function decode({ kind, value, ...record }: sessions.AcceptedSubmission, durable: Harness): Ticket | undefined {
+	if (kind !== "input" || !record.entryId || !value || typeof value !== "object" || Array.isArray(value)) return;
+	const { page, nonce, attachment, grant } = value;
+	if (
+		typeof page !== "string" ||
+		!uuid.test(page) ||
+		typeof nonce !== "string" ||
+		!uuid.test(nonce) ||
+		typeof attachment !== "string" ||
+		!uuid.test(attachment) ||
+		(grant !== undefined && (typeof grant !== "string" || !uuid.test(grant)))
+	)
+		return;
+	return { ...record, durable, page, nonce, attachment, ...(grant ? { grant } : {}), expires: Date.now() + 15000 };
+}
+async function eligible(tx: Tx, api: ToolExecutionApi, ticket: Ticket) {
+	const id = api.conversationId;
+	const { run, tools } = await tx.doc(LiveDoc, id);
+	if (
+		!run ||
+		run.turns !== 1 ||
+		run.inputs.length !== 1 ||
+		run.inputs[0] !== ticket.submissionId ||
+		run.first !== ticket.entryId ||
+		tools?.length !== 1
+	)
+		return false;
+	const [slot] = tools;
+	if (
+		slot?.taskId !== api.taskId ||
+		slot.callId !== api.callId ||
+		slot.name !== LOCAL_TOOL ||
+		slot.unoffered ||
+		slot.status !== "running"
+	)
+		return false;
+	if ((await tx.doc(InboxDoc, id)).items.length) return false;
+	const task = await tx.task(api.taskId),
+		generation = await tx.task(run.taskId);
+	if (
+		!task ||
+		task.state.status !== "running" ||
+		task.owner !== run.taskId ||
+		task.abortRequested ||
+		task.restarts ||
+		!generation ||
+		generation.abortRequested ||
+		generation.restarts
+	)
+		return false;
+	const record = await tx.submission(ticket.submissionId);
+	if (
+		record?.type !== "input" ||
+		record.status !== "placed" ||
+		record.conversationId !== id ||
+		record.entry !== ticket.entryId
+	)
+		return false;
+	const entry = await tx.entry(record.entry);
+	const author = entry && inputAuthor(entry);
+	if (
+		!entry ||
+		author?.kind !== "person" ||
+		author.person !== ticket.personId ||
+		inputChat(entry) ||
+		inputMentions(entry).length ||
+		entry.model?.length !== 1
+	)
+		return false;
+	const message = entry.model[0];
+	if (message?.role !== "user" || typeof message.content === "string" || message.content.length !== 2) return false;
+	return message.content[1]?.type === "text";
+}
 async function requester(tx: Tx, conversationId: ConversationId) {
 	for (const row of (await tx.scanEntries({ conversationId }, 32)).items) {
 		const sender = inputAuthor(row);
@@ -24,7 +129,23 @@ async function requester(tx: Tx, conversationId: ConversationId) {
 	}
 }
 
-export default defineFacet((host) => {
+export default defineFacet((host, facet) => {
+	let currentHarness: (() => Harness | undefined) | undefined;
+	let captured: Ticket | undefined;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	function clear() {
+		captured = undefined;
+		clearTimeout(timer);
+	}
+	const accepted = Reflect.get(sessions, "SubmissionAccepted");
+	if (accepted)
+		facet.contribute(accepted, (event: sessions.AcceptedSubmission) => {
+			clear();
+			const durable = currentHarness?.();
+			if (!durable) return;
+			captured = decode(event, durable);
+			if (captured) timer = setTimeout(clear, 15000).unref();
+		});
 	contribute(host, music.id("controls"), (self) => {
 		const access = defineTool<typeof AccessRequest, Record<string, string>>({
 			name: ACCESS_TOOL,
@@ -57,7 +178,22 @@ export default defineFacet((host) => {
 				};
 			},
 		});
-		const current = self.registry(WorkerRuntime).value.session;
+		const runtime = self.registry(WorkerRuntime),
+			harness = self.registry(SessionHarness),
+			settings = self.registry(SessionSettings);
+		const current = runtime.value.session;
+		self.open(
+			async () => {
+				currentHarness = () => (harness.value?.closing ? undefined : harness.value?.durable);
+				return currentHarness;
+			},
+			(owner) => {
+				if (currentHarness === owner) {
+					currentHarness = undefined;
+					clear();
+				}
+			},
+		);
 		const jukeboxParameters = obj({ to: opt(SessionId), action: JukeProposal });
 		const jukebox = defineTool<typeof jukeboxParameters, Record<string, string>>({
 			name: JUKE_TOOL,
@@ -88,44 +224,88 @@ export default defineFacet((host) => {
 		const tool = defineTool<typeof Control, Record<string, string>>({
 			name: LOCAL_TOOL,
 			description:
-				"Only on the person’s explicit request: control the player opted into this conversation. Without that permission, existing playback controls require a one-time tap here. Talk is an explicit stop for conversation, including while loading. Never send talk, pause, resume or play just because a participant speaks. A play query requires library access and a unique match replaces the queue. Never add a query to resume. Next and previous stay paused while paused. No library metadata is returned. Stay silent on success. Report errors only. Never retry automatically.",
+				"Only on explicit request. For existing private playback call once alone as the first tool: pause, talk (pause for conversation), resume or play without query (resume only). Only on the sending page. Next and previous also require library permission there. Never infer from someone speaking. Only a new selection uses play with query: requires library permission, targets the granted player and replaces the queue on a unique match. Never use a query or queue edit to resume. Stay silent on acceptance. Never retry or try an alternative.",
 			parameters: Control,
 			direct: true,
 			callers: ["model"],
 			scope: "main",
 			replay: "unsafe",
-			execute: async (command, api, context) => {
+			executionMode: "sequential",
+			execute: async ({ cmd, query }, api, ctx) => {
 				const conversation = conversationKey(api.conversationId);
-				const author =
-					command.query === undefined
-						? await api.commit((tx) => requester(tx, api.conversationId), context)
-						: undefined;
-				const accepted = await chord(async (ctx) => {
-					const sender = await ctx.get(MusicSender, { conversation });
-					return author ? sender.control({ cmd: command.cmd, author }, ctx) : sender.dispatch(command, ctx);
-				}, context);
-				if (accepted && typeof accepted === "object")
-					return {
-						output: [
+				const success = {
+					output: [
+						{
+							type: "text" as const,
+							text: "Player accepted the command. Do not announce success or ask about playback.",
+						},
+					],
+				};
+				const denied = { output: [{ type: "text" as const, text: "Not confirmed. Do not retry." }] };
+				if (query !== undefined) {
+					if (cmd !== "play" || !query.trim()) return denied;
+					const ok = await chord(
+						async (root) => (await root.get(MusicSender, { conversation })).select({ query }, root),
+						ctx,
+					);
+					return ok
+						? success
+						: ok === null
+							? denied
+							: {
+									output: [
+										{
+											type: "text",
+											text: "Command not accepted. Check library access and the requested title. Do not retry.",
+										},
+									],
+								};
+				}
+				const ticket = captured;
+				if (!ticket || api.caller !== "model" || api.wake) return denied;
+				const valid = () => {
+					const state = settings.value;
+					return (
+						captured === ticket &&
+						!ctx.abortSignal?.aborted &&
+						Date.now() < ticket.expires &&
+						ticket.durable === currentHarness?.() &&
+						ticket.session === runtime.value.session &&
+						ticket.conversationId === api.conversationId &&
+						state?.known &&
+						!state.ended &&
+						state.main === conversation
+					);
+				};
+				try {
+					if (!valid() || ((cmd === "next" || cmd === "previous") && !ticket.grant)) return denied;
+					if (
+						!(await runtime.value.host
+							.usableRegistry(Devices)
+							?.value.matches(api, ctx, { attachment: ticket.attachment }))
+					)
+						return denied;
+					const ok = await chord(async (root) => {
+						const target = await root.get(OriginDispatch, {});
+						if (!(await api.commit((tx) => eligible(tx, api, ticket), ctx)) || !valid()) return false;
+						clear();
+						return target.send(
 							{
-								type: "text",
-								text: "No action taken. Use the one-time control here if available, or the player on the listening device. Do not retry.",
+								conversation,
+								person: ticket.personId,
+								signIn: ticket.signInId,
+								page: ticket.page,
+								nonce: ticket.nonce,
+								...(ticket.grant ? { grant: ticket.grant } : {}),
+								action: cmd === "play" ? "resume" : cmd,
 							},
-						],
-						details: { card: accepted.card },
-					};
-				const result =
-					accepted === null
-						? "No response from the player. The command may have run."
-						: command.query === undefined
-							? "Command not accepted. Use the player on the listening device."
-							: "Command not accepted. Check library access and the requested title.";
-				const hint =
-					command.cmd === "pause" ? " For a session jukebox, use Pause here on the listening device." : "";
-				const text = accepted
-					? "Player accepted the command. Do not announce success or ask about playback."
-					: `${result}${hint} Do not retry.`;
-				return { output: [{ type: "text", text }] };
+							root,
+						);
+					}, ctx);
+					return ok ? success : denied;
+				} catch {
+					return denied;
+				}
 			},
 		});
 		const browse = defineTool({
