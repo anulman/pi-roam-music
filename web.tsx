@@ -11,6 +11,7 @@ import {
 	useWorkspace,
 	plugin as webPlugin,
 } from "@earendil-works/pi-roam/v1/web";
+import { usePaneShown } from "@earendil-works/pi-roam/v1/web/layout";
 import { preferenceSection } from "@earendil-works/pi-roam/v1/web/preferences";
 import {
 	type ComposerButtonProps,
@@ -60,6 +61,27 @@ function Note() {
 export default defineFacet((host, self) => {
 	inspect(host, self);
 	const player = new Player();
+	let shownControls = 0;
+	const listeners = new Set<() => void>();
+	function subscribeControls(listener: () => void) {
+		listeners.add(listener);
+		return () => {
+			listeners.delete(listener);
+		};
+	}
+	function useShownControl(visible: boolean) {
+		const shown = usePaneShown() && visible;
+		useLayoutEffect(() => {
+			if (!shown) return;
+			shownControls++;
+			for (const notify of listeners) notify();
+			return () => {
+				shownControls--;
+				for (const notify of listeners) notify();
+			};
+		}, [shown]);
+	}
+
 	function AccessHint({ person }: { person: string }) {
 		const connected = useSyncExternalStore(player.subscribe, () => player.belongsTo(person));
 		return connected ? (
@@ -76,6 +98,7 @@ export default defineFacet((host, self) => {
 	});
 	pageHold(self, function SessionPage() {
 		const page = usePageView();
+		const hasControls = useSyncExternalStore(subscribeControls, () => shownControls > 0);
 		const person = usePerson();
 		useSyncExternalStore(player.subscribe, player.snapshot);
 		const plain = page.kind === "target" && page.face.kind === "view";
@@ -85,7 +108,7 @@ export default defineFacet((host, self) => {
 		const session = viewed ?? listening;
 		const target = useWorkspace(listening, ["info"]);
 		const name = target.kind === "ready" ? target.held.data.info.name : undefined;
-		if (!person || (player.library && !player.belongsTo(person))) return null;
+		if (hasControls || !person || (player.library && !player.belongsTo(person))) return null;
 		const { indicator } = localPlayback(player);
 		const status = indicator === "idle" ? undefined : `Music is ${indicator}${name ? ` in ${name}` : ""}`;
 		return (
@@ -110,6 +133,7 @@ export default defineFacet((host, self) => {
 			icon: Note,
 			component: function Side({ session }) {
 				const person = usePerson();
+				useShownControl(!!person);
 				return person ? (
 					<div style={{ padding: 12, overflow: "auto", height: "100%", boxSizing: "border-box" }}>
 						<MusicPanel player={player} person={person} session={session}>
@@ -247,16 +271,12 @@ export default defineFacet((host, self) => {
 		useSyncExternalStore(player.subscribe, player.snapshot);
 		const saved = useHasSavedAccess(person);
 		const library = player.library;
+		const visible = !!library?.tracks.length || saved || !!where.session;
+		useShownControl(visible);
 		if (library && !player.belongsTo(person)) return null;
 		return (
 			<>
-				<Mini
-					player={player}
-					person={person}
-					session={where.session}
-					icon={<Note />}
-					visible={!!library?.tracks.length || saved || !!where.session}
-				>
+				<Mini player={player} person={person} session={where.session} icon={<Note />} visible={visible}>
 					<AccessStatus panel={panel} person={person} session={where.session} conversation={where.conversation} />
 				</Mini>
 				{connected && where.session && where.conversation !== undefined && (
