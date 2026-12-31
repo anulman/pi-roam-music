@@ -24,8 +24,15 @@ export function connect(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, clear
 		const sources = live.follow((observer, ctx) => runtime.value.plugins.sources.listed(observer, ctx));
 		const queues = live.registry(Queues);
 		const active = live.writable("");
+		let observed: EventTarget | undefined;
 		function refresh() {
-			const next = approvedAudio(sources.value) ? queues.value.sessions(key) : undefined;
+			const port = approvedAudio(sources.value) ? queues.value : undefined;
+			if (observed !== port?.sourcesChanged) {
+				observed?.removeEventListener("change", refresh);
+				observed = port?.sourcesChanged;
+				observed?.addEventListener("change", refresh);
+			}
+			const next = port?.sessions(key);
 			if (sessions === next) return;
 			clear();
 			sessions = next;
@@ -36,6 +43,7 @@ export function connect(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, clear
 		live.open(
 			async () => {},
 			() => {
+				observed?.removeEventListener("change", refresh);
 				sessions = undefined;
 				clear();
 			},
