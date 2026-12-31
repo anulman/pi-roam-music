@@ -1,7 +1,6 @@
 {
 	"name": "pi-roam-music",
 	"repository": "github:anulman/pi-roam-music",
-	"private": true,
 	"type": "module",
 	"version": "0.18.0",
 	"description": "Listen to your own audio library in this tab. Connect in Settings and control playback from the composer.",
@@ -11,15 +10,21 @@
 	],
 	"files": [
 		"plugin.json",
+		"tsconfig.json",
 		"*.tsx",
 		"*.ts",
-		"*.css",
-		"providers/",
+		"*.module.css",
+		"providers/*/README.md",
+		"providers/*/*.ts",
+		"providers/*/*.tsx",
+		"LIBRARY-SETTINGS.md",
+		"LOCAL-LIBRARY.md",
+		"LIBRARY-DROPBOX.md",
 		"CHANGELOG.md",
 		"LOCAL-DRIVER.md",
-		"commands/",
-		"!**/*.test.ts",
-		"!commands/test.mjs"
+		"commands/*.ts",
+		"commands/*.tsx",
+		"!**/*.test.ts"
 	],
 	"scripts": {
 		"check": "tsc -p . && pi-roam plugin check .",
