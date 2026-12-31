@@ -32,7 +32,7 @@ const recording = {
 	key: id,
 	insertedAt: counter,
 	size: int({ min: 1, max: Number.MAX_SAFE_INTEGER }),
-	type: str({ pattern: "^flac$", max: 4 }),
+	type: str({ pattern: "^(mp3|m4a|m4b|ogg|oga|opus|flac|wav|aac|aif|aiff|weba|caf|audio/[a-z0-9.+-]+)$", max: 127 }),
 };
 const share = obj({ ...recording, id, expires: counter, mine: bool() });
 export type JukeShare = Static<typeof share>;
