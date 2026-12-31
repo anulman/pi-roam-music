@@ -266,7 +266,9 @@ export default defineFacet((host, self) => {
 				if (receiver && saved) ledger?.active.set(digest(saved.id), revoke);
 				return !!receiver;
 			}
-			self.open(async () => {}, close);
+			self.open(async ({ abortSignal }) => {
+				abortSignal?.addEventListener("abort", close, { once: true });
+			}, close);
 			self.on(preference, () => {
 				if (saved && !matches(saved.library)) ledger?.forget(person, saved.id);
 			});

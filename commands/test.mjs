@@ -544,6 +544,29 @@ test("exhausted legacy grants restore without reusing handles or request ids", {
 	await env.run(async (receiver, c) => assert.equal(await receiver.restore(saved, c), false));
 });
 
+test("sharing Pi while a remembered player is connected cancels pending work and revokes access", async (t) => {
+	const env = await contextFor(t);
+	const prior = [...env.server.errors];
+	await env.run(async (receiver, c) => {
+		assert.equal(await receiver.remember(env.saved, c), true);
+		const pending = env.dispatch();
+		for (let i = 0; i < 100 && !receiver.pending.value; i++) await new Promise((r) => setTimeout(r, 10));
+		assert.ok(receiver.pending.value);
+		const viewer = await person(env.server, { name: "Viewer", in: [env.session], role: "viewer" }, ctx);
+		assert.equal(await pending, false);
+		await assert.rejects(env.run(() => {}));
+		assert.deepEqual(env.server.errors, prior);
+		assert.equal(await env.dispatch(), false);
+		const store = await thingsStore(env.server.host, ctx);
+		await store.unsetRole({ workspace: env.session, party: { kind: "person", person: viewer.person } }, ctx);
+	});
+	await env.run(async (receiver, c) => {
+		assert.equal(await receiver.restore(env.saved, c), false);
+		assert.equal(await receiver.enable({}, c), true);
+	});
+	assert.deepEqual(env.server.errors, prior);
+});
+
 test("personal role loss invalidates remembered grants even without active player", { timeout: 60000 }, async (t) => {
 	const env = await contextFor(t);
 	await env.run(async (receiver, c) => assert.equal(await receiver.remember(env.saved, c), true));
