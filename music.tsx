@@ -5,6 +5,7 @@ import { openModalRoute } from "@earendil-works/pi-roam/v1/web/kit";
 import { type ReactNode, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { filterTracks } from "./discovery.ts";
 import { JukeboxPanel } from "./jukebox.tsx";
+import { Browse, Libraries } from "./library-panel.tsx";
 import { local } from "./local.ts";
 import { Control, NowPlaying, Sleeve } from "./now-playing.tsx";
 import { OutputPicker } from "./output-picker.tsx";
@@ -93,6 +94,9 @@ function Sources({ providers, connect, supports }: { providers: Provider[] } & S
 	);
 }
 
+function prepareNamed(player: Player, event: Event) {
+	if (player.library?.named && event.isTrusted) void player.devices()?.prepare(event);
+}
 function Controls({ player }: { player: Player }) {
 	const tracks = player.library?.tracks;
 	if (!tracks?.length || !player.hasOutput) return null;
@@ -110,7 +114,15 @@ function Controls({ player }: { player: Player }) {
 			if (!("error" in result)) player.play();
 		};
 		return (
-			<button type="button" className={styles.primary} disabled={!player.available} onClick={start}>
+			<button
+				type="button"
+				className={styles.primary}
+				disabled={!player.available}
+				onClick={(event) => {
+					prepareNamed(player, event.nativeEvent);
+					start();
+				}}
+			>
 				{tracks.length > batchLimit ? `Play up to ${batchLimit} supported tracks` : "Play library from start"}
 			</button>
 		);
@@ -119,7 +131,14 @@ function Controls({ player }: { player: Player }) {
 	const active = player.phase === "playing" || player.phase === "loading" || player.phase === "buffering";
 	return (
 		<div className={styles.transport}>
-			<Control icon="previous" disabled={current <= 0} onClick={() => player.execute({ cmd: "previous" })}>
+			<Control
+				icon="previous"
+				disabled={current <= 0}
+				onClick={(event) => {
+					prepareNamed(player, event.nativeEvent);
+					player.execute({ cmd: "previous" });
+				}}
+			>
 				Previous
 			</Control>
 			{active ? (
@@ -127,14 +146,23 @@ function Controls({ player }: { player: Player }) {
 					{player.phase === "loading" ? "Cancel" : "Pause"}
 				</Control>
 			) : (
-				<Control icon="play" onClick={player.play}>
+				<Control
+					icon="play"
+					onClick={(event) => {
+						prepareNamed(player, event.nativeEvent);
+						player.play();
+					}}
+				>
 					{player.phase === "talking" ? "Resume" : player.phase === "error" ? "Retry" : "Play"}
 				</Control>
 			)}
 			<Control
 				icon="next"
 				disabled={current < 0 || !entries[current + 1]}
-				onClick={() => player.execute({ cmd: "next" })}
+				onClick={(event) => {
+					prepareNamed(player, event.nativeEvent);
+					player.execute({ cmd: "next" });
+				}}
 			>
 				Next
 			</Control>
@@ -186,7 +214,10 @@ function PrivateQueue({ player, compact }: { player: Player; compact: boolean })
 										type="button"
 										disabled={!player.hasOutput}
 										aria-current={player.queue.current === i ? "true" : undefined}
-										onClick={() => void player.select(i)}
+										onClick={(event) => {
+											prepareNamed(player, event.nativeEvent);
+											void player.select(i);
+										}}
 									>
 										{i + 1}. {title}
 										{!player.playable(track) && " · Unsupported"}
@@ -248,7 +279,10 @@ export function MusicPanel({ player, person, session, children, close }: PanelPr
 				</button>
 			)}
 			{devices && <OutputPicker devices={devices} />}
-			<div className={styles.access}>{children}</div>
+			{!compact && player.library?.named && !player.listener && (
+				<Browse key={player.generation} player={player} library={player.library} />
+			)}
+			{!player.library?.named && <div className={styles.access}>{children}</div>}
 		</section>
 	);
 }
@@ -362,73 +396,98 @@ export function Music({
 	if (library && !player.belongsTo(person)) return null;
 	const count = library?.tracks.length;
 	return (
-		<div className={styles.panel} data-music={!library ? "setup" : count ? "player" : "empty"}>
-			{!player.pairedWith(person) && <small>{audioRequired}</small>}
-			{library ? (
-				<section>
-					<strong>
-						{library.name} · {count} {count === 1 ? "track" : "tracks"}
-					</strong>
-					<div className={styles.actions}>
-						{library.refresh && (
-							<button type="button" disabled={!player.available || player.refreshing} onClick={player.refresh}>
-								{player.refreshing ? "Refreshing…" : "Refresh Dropbox"}
+		<div className={styles.panel}>
+			<div className={styles.panel} data-music={!library ? "setup" : count ? "player" : "empty"}>
+				{!library?.named && <h3>Personal source</h3>}
+				{!player.pairedWith(person) && <small>{audioRequired}</small>}
+				{library ? (
+					<section>
+						<strong>
+							{library.name} · {count} {count === 1 ? "track" : "tracks"}
+						</strong>
+						<div className={styles.actions}>
+							{library.refresh && (
+								<button
+									type="button"
+									disabled={!player.available || player.refreshing}
+									onClick={player.refresh}
+								>
+									{player.refreshing ? "Refreshing…" : "Refresh Dropbox"}
+								</button>
+							)}
+							<button type="button" onClick={player.disconnect}>
+								{library.named ? "Close in player" : "Disconnect"}
 							</button>
+						</div>
+						{player.refreshMessage ? (
+							<output>{player.refreshMessage}</output>
+						) : (
+							!count && <small>Add audio to the Dropbox app folder, then refresh.</small>
 						)}
-						<button type="button" onClick={player.disconnect}>
-							Disconnect
-						</button>
-					</div>
-					{player.refreshMessage ? (
-						<output>{player.refreshMessage}</output>
-					) : (
-						!count && <small>Add audio to the Dropbox app folder, then refresh.</small>
-					)}
-				</section>
-			) : (
-				!memory?.loading && (
-					<Sources
-						key={memory?.epoch}
-						providers={providers}
-						supports={player.formatsFor(person)}
-						connect={(source) => {
-							memory?.stop();
-							if (source.remembered && memory) void memory.connect(source, generation);
-							else player.connect(person, source, generation);
-						}}
-					/>
-				)
-			)}
-			{memory?.value && state && (
-				<section>
-					<small>
-						{memory.message ||
-							(library?.remembered
-								? "Disconnect lasts until reload. Forget to stop restoring Dropbox."
-								: "Dropbox saved for this browser.")}
-					</small>
-					<div className={styles.actions}>
-						{!library && (!memory.needsCode || memory.loading) && (
-							<button
-								type="button"
-								disabled={memory.writing}
-								onClick={() => {
-									if (memory.loading) {
-										memory.stop();
-										memory.update("Restore canceled.");
-									} else void memory.restore();
-								}}
-							>
-								{memory.loading ? "Cancel restore" : "Reconnect Dropbox"}
+					</section>
+				) : (
+					!memory?.loading && (
+						<Sources
+							key={memory?.epoch}
+							providers={providers}
+							supports={player.formatsFor(person)}
+							connect={(source) => {
+								memory?.stop();
+								if (source.remembered && memory) void memory.connect(source, generation);
+								else player.connect(person, source, generation);
+							}}
+						/>
+					)
+				)}
+				{memory?.value && state && (
+					<section>
+						<small>
+							{memory.message ||
+								(library?.remembered
+									? "Disconnect lasts until reload. Forget to stop restoring Dropbox."
+									: "Dropbox saved for this browser.")}
+						</small>
+						<div className={styles.actions}>
+							{!library && (!memory.needsCode || memory.loading) && (
+								<button
+									type="button"
+									disabled={memory.writing}
+									onClick={() => {
+										if (memory.loading) {
+											memory.stop();
+											memory.update("Restore canceled.");
+										} else void memory.restore();
+									}}
+								>
+									{memory.loading ? "Cancel restore" : "Reconnect Dropbox"}
+								</button>
+							)}
+							<button type="button" disabled={memory.writing} onClick={state.forget}>
+								Forget Dropbox
 							</button>
-						)}
-						<button type="button" disabled={memory.writing} onClick={state.forget}>
-							Forget Dropbox
-						</button>
-					</div>
-				</section>
+						</div>
+					</section>
+				)}
+				{!library?.named && children}
+			</div>
+			{library?.named && !player.listener && (
+				<>
+					<Controls player={player} />
+					{player.error && <div role="alert">{player.error}</div>}
+					<Browse key={generation} player={player} library={library} />
+				</>
 			)}
-			{children}
+			<Libraries
+				key={person}
+				player={player}
+				person={person}
+				stopRestore={() => {
+					if (memory?.loading) {
+						memory.stop();
+						memory.update("Restore canceled.");
+					}
+				}}
+			/>
 		</div>
 	);
 }

@@ -35,6 +35,8 @@ import {
 import { inspect } from "./debug-web.ts";
 import type { VoiceActivity } from "./duck.ts";
 import { Playback } from "./jukebox.tsx";
+import { LocalHost } from "./library-local-web.tsx";
+import { LibraryWatch } from "./library-web.tsx";
 import { localPlayback, Mini, Music, MusicPanel } from "./music.tsx";
 import { installOrigin } from "./origin-web.ts";
 import { origins } from "./origins.ts";
@@ -69,6 +71,10 @@ function Note() {
 export default defineFacet((host, self) => {
 	inspect(host, self);
 	const player = new Player();
+	pageHold(self, LocalHost);
+	pageHold(self, function Watch() {
+		return <LibraryWatch player={player} />;
+	});
 	let shownControls = 0;
 	const listeners = new Set<() => void>();
 	function subscribeControls(listener: () => void) {
@@ -292,7 +298,7 @@ export default defineFacet((host, self) => {
 						/>
 					)}
 				</Mini>
-				{!!library?.tracks.length && where.session && where.conversation !== undefined && (
+				{!library?.named && !!library?.tracks.length && where.session && where.conversation !== undefined && (
 					<CommandControls
 						connected={connected}
 						player={player}
