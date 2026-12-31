@@ -103,6 +103,7 @@ test("blank reader plays only the explicitly chosen share, no grant or implicit 
 	player.follow(listener, { ...view, share: { ...share, id: crypto.randomUUID() } }, 0);
 	assert(!player.listener);
 	assert(!file.available?.());
+	assert.match(player.errorFor(session, { ...view, share: undefined }), /Sharing ended/);
 	assert(policy().shared);
 	assert.equal(out.commands.filter((c) => c.type === "play").length, 1);
 	voice("idle");
@@ -391,8 +392,38 @@ for (const outcome of ["ok", "profile", "cancel", "generation", "pending", "revo
 		assert.equal(commands.filter((c) => c.type === "play").length, outcome === "ok" ? 1 : 0);
 		assert.equal(commands.filter((c) => c.type === "stop").length, 0);
 		if (playing) assert.equal(out.state.phase, "playing");
-		if (outcome === "profile" || playing) assert.match(player.jukeboxError, /WAV profile/);
+		if (outcome === "profile" || playing) {
+			assert.match(player.errorFor(session, v), /WAV profile/);
+			assert.equal(player.errorFor(session, { ...v, share: undefined }), "");
+			assert.equal(
+				player.errorFor(session, {
+					...v,
+					queue: [{ ...row, insertedAt: 2 }],
+					share: { ...v.share, insertedAt: 2 },
+				}),
+				"",
+			);
+			assert.equal(player.errorFor(session, { ...v, share: { ...v.share, id: crypto.randomUUID() } }), "");
+			assert.equal(player.errorFor("other" as SessionId, v), "");
+			assert.equal(player.errorFor(session, { ...v, guard: "new" }), "");
+		}
 		if (outcome === "ok") assert.equal(out.items?.current.mime, "audio/wav; codecs=1");
 		else if (!playing && outcome !== "pending")
 			assert(commands.filter((c) => c.type === "configure").at(-1)?.idleVoice);
 	});
+
+test("late probe rejection cannot overwrite the replacement session error", async () => {
+	const { player, driver } = fixture();
+	Object.assign(driver, { supports: () => true, acceptsWave: () => false });
+	const wav = { ...view, share: { ...share, type: "wav" } };
+	const pending = Promise.withResolvers<string>();
+	assert(player.join(session, wav));
+	const old = player.candidate!;
+	player.follow(old, wav, 0, () => pending.promise);
+	player.leave(old);
+	assert(player.join(session, view));
+	player.leave(player.listener!, "Current access lost");
+	pending.reject(Error("stale"));
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(player.errorFor(session, view), "Current access lost");
+});

@@ -260,6 +260,7 @@ function QueuePanel({
 			</section>
 		);
 	const { queue, index } = view;
+	const error = notice || player.errorFor(session, view);
 	const manage = !remote && view.manage;
 	const row = queue[index];
 	const localPlayback =
@@ -316,7 +317,7 @@ function QueuePanel({
 				</div>
 			)}
 			{privateView && children}
-			{(notice || player.jukeboxError) && <small role="alert">{notice || player.jukeboxError}</small>}
+			{error && <small role="alert">{error}</small>}
 			{player.resumeCue && <Resume player={player} cue={player.resumeCue} person={person} />}
 			{candidate && (
 				<button type="button" onClick={() => player.leave(candidate)}>
@@ -379,7 +380,8 @@ function QueuePanel({
 									}
 									if (row.duration > 0 && view.pos >= row.duration)
 										setNotice("This track ended. Reset or choose another track.");
-									else if (!player.jukeboxError) setNotice("Check the track and output, then tap Play again.");
+									else if (!player.errorFor(session, view))
+										setNotice("Check the track and output, then tap Play again.");
 								}}
 							>
 								{viewing ? `Play ${viewing} here` : "Play here"}

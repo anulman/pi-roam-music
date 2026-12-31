@@ -269,7 +269,13 @@ export class Player {
 	}
 	queueViewChanged = () => this.#notify();
 	#shared?: ReturnType<typeof source>;
-	jukeboxError = "";
+	#jukeboxError?: { message: string; session: SessionId; share?: string; key?: string; guard: string };
+	errorFor(session: SessionId, view: JukeView) {
+		const error = this.#jukeboxError;
+		if (!error || error.session !== session || error.guard !== view.guard) return "";
+		if (error.share && (offered(view)?.id !== error.share || selection(view)?.key !== error.key)) return "";
+		return error.message;
+	}
 	get sharedState() {
 		if (!this.#shared) return undefined;
 		const snapshot = this.#driver?.snapshot();
@@ -337,7 +343,7 @@ export class Player {
 			this.#binding.sessionAudio = true;
 			this.#configure();
 		}
-		this.jukeboxError = "";
+		this.#jukeboxError = undefined;
 		this.#notify();
 		return true;
 	}
@@ -375,13 +381,17 @@ export class Player {
 					pending.ready = true;
 					this.#notify();
 				},
-				(error) =>
+				(error) => {
+					if (this.#switch !== pending) return;
 					this.leave(
 						target,
 						error instanceof UnsupportedWave
 							? "This WAV profile isn’t supported. Pair a local recording or use standard PCM WAV."
 							: "Could not open that recording. Check the file or pairing.",
-					),
+						undefined,
+						target.relay?.track.id,
+					);
+				},
 			);
 		}
 		return pending.ready;
@@ -446,13 +456,15 @@ export class Player {
 			},
 		});
 	}
-	leave(listener: Listening, message = "", resume?: ReturnCue): undefined {
+	leave(listener: Listening, message = "", resume?: ReturnCue, share?: string): undefined {
 		if (this.#switch?.target === listener) this.#discardSwitch();
 		else if (this.listener === listener) {
 			this.#reset();
 			this.resumeCue = resume;
 		} else return;
-		this.jukeboxError = message;
+		this.#jukeboxError = message
+			? { message, session: listener.session, guard: listener.view.guard, share, key: selection(listener.view)?.key }
+			: undefined;
 		this.#notify();
 	}
 	get #active() {
@@ -791,7 +803,7 @@ export class Player {
 		this.library = undefined;
 		this.#owner = undefined;
 		this.#pairings.clear();
-		this.jukeboxError = "";
+		this.#jukeboxError = undefined;
 		this.refreshing = false;
 		this.refreshMessage = "";
 		this.queue = new Queue();
@@ -938,7 +950,7 @@ export class Player {
 		if (this.phase === "playing" || this.phase === "loading") return true;
 		this.#message = "";
 		this.resumeCue = undefined;
-		this.jukeboxError = "";
+		this.#jukeboxError = undefined;
 		this.#talk = false;
 		if (this.#active?.phase === "error") this.#reset();
 		this.#agent = authorized;
