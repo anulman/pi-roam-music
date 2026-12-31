@@ -16,7 +16,7 @@ const audio = plugin("anulman.audio");
 const Queues = audio.registry<object, SessionPort>("queues", { version: 1 });
 export const Route = music.local("session-output", { version: 1, params: {}, members: { active: str() } });
 export function connect(host: FacetHost<PiRoamPrincipal>, self: FacetSelf, clear: () => void) {
-	const key = Object.freeze({ audio: output.commit });
+	const key = Object.freeze({ audio: output.commit, npmAudio: "0.10" });
 	self.contribute(Queues, key);
 	let sessions: Sessions | undefined;
 	host.serve(Route, (_, live) => {

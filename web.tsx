@@ -41,7 +41,7 @@ import { localPlayback, Mini, Music, MusicPanel } from "./music.tsx";
 import { installOrigin } from "./origin-web.ts";
 import { origins } from "./origins.ts";
 import { output, provider } from "./output-pins.ts";
-import { AudioClients, AudioSource, Inbox, serveInbox } from "./output-registry.ts";
+import { AudioClients, AudioSource, Inbox, NpmInbox, serveInbox } from "./output-registry.ts";
 
 import { Player } from "./player.ts";
 import { messages, music } from "./plugin.ts";
@@ -154,16 +154,19 @@ export default defineFacet((host, self) => {
 			},
 		}),
 	]);
-	const key = Object.freeze({ audio: output.commit, provider });
+	const key = Object.freeze({ audio: output.commit, npmAudio: "0.10", provider });
 	const portFor = serveInbox(host);
 	let binding: { person: string; port: object; guard: string; close?: () => void } | undefined;
 	self.contribute(AudioClients, key);
 	pageHold(self, function SharedOutput() {
 		const person = usePerson();
 		useLayoutEffect(() => () => remount(player), []);
-		const port = portFor(useRegistry(Inbox));
+		const git = useRegistry(Inbox),
+			npm = useRegistry(NpmInbox);
 		const connected = useRegistry(PageConnection) === "connected";
-		const source = useHeld(AudioSource, person ? {} : undefined, ["allowed", "guard"]);
+		const source = useHeld(AudioSource, person ? {} : undefined, ["allowed", "guard", "repository"]);
+		const port =
+			source.kind === "ready" && !(git && npm) ? portFor(git ?? npm, source.held.data.repository) : undefined;
 		const active = source.kind === "ready" ? source.held.plain : undefined;
 		const guard = source.kind === "ready" ? source.held.data.guard : undefined;
 		const allowed = source.kind === "ready" && source.held.data.allowed;

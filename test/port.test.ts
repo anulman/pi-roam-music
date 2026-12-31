@@ -8,8 +8,8 @@ import {
 	type PiRoamPrincipal,
 	plugin,
 } from "@earendil-works/pi-roam/v1";
-import { output } from "../output-pins.ts";
-import { Inbox, serveInbox } from "../output-registry.ts";
+import { npmAudio, output } from "../output-pins.ts";
+import { Inbox, NpmInbox, serveInbox } from "../output-registry.ts";
 import { Player } from "../player.ts";
 import { Output } from "./fixture.ts";
 
@@ -44,8 +44,8 @@ test("the inbox selects only the exact Audio route and exposes no callable regis
 			}
 			assert.ok(token && resolve);
 			assert.deepEqual(Object.keys(token), []);
-			assert.equal(resolve(token), port);
-			assert.equal(resolve({}), undefined);
+			assert.equal(resolve(token, output.id), port);
+			assert.equal(resolve({}, output.id), undefined);
 		} finally {
 			await host.close(ctx);
 		}
@@ -73,4 +73,38 @@ test("revoking a binding retires its receiver even after a new connection", () =
 	assert.equal(p.pairedWith("me"), second.signal);
 	close?.();
 	p.disconnect();
+});
+
+test("the same typed port works for mixed installs only under the verified Audio identity", async () => {
+	for (const inbox of [Inbox, NpmInbox])
+		for (const id of [output.id, npmAudio]) {
+			const host = createHost<PiRoamPrincipal>({ readyTimeout: 2000, onError: (e) => assert.fail(e.kind) });
+			const port = { driver: () => undefined };
+			let resolve: ReturnType<typeof serveInbox> | undefined;
+			try {
+				await host.load(
+					[
+						{
+							name: "test-client",
+							facet: defineFacet((h) => {
+								resolve = serveInbox(h);
+							}),
+						},
+						{
+							name: id,
+							facet: defineFacet((h) =>
+								contribute(h, plugin("anulman.audio").id("routes"), (life) => life.contribute(inbox, port)),
+							),
+						},
+					],
+					ctx,
+				);
+				const token = (await host.registry(inbox, ctx)).value;
+				assert(token && resolve);
+				assert.equal(resolve(token, id), port);
+				assert.equal(resolve(token, id === output.id ? npmAudio : output.id), undefined);
+			} finally {
+				await host.close(ctx);
+			}
+		}
 });

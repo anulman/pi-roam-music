@@ -19,7 +19,7 @@ import { MyPreferences, readPreferenceValue } from "@earendil-works/pi-roam/v1/p
 import { callerKey, RolePersons, ServerRuntime, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
-import { approvedAudio } from "../audio-source.ts";
+import { approvedAudio, audioSource } from "../audio-source.ts";
 import { declare } from "../debug-server.ts";
 import { allowProviders } from "../http.ts";
 import { serveLibraries } from "../library-server.ts";
@@ -120,6 +120,11 @@ export default defineFacet((host, self) => {
 			const sources = live.follow((observer, ctx) => runtime.value.plugins.sources.listed(observer, ctx));
 			const preference = live.get(MyPreferences, { key: remembered.name }).current;
 			const guard = live.writable(crypto.randomUUID());
+			const identity = live.derive([sources], ([list]) => {
+				const row = audioSource(list);
+				return row ? JSON.stringify([row.repository, row.running, row.revision, row.layer, row.generation]) : "";
+			});
+			live.on(identity, () => guard.set(crypto.randomUUID()));
 			let previous: string | undefined;
 			live.on(preference, ({ value }) => {
 				const next = readPreferenceValue(remembered, value);
@@ -132,6 +137,7 @@ export default defineFacet((host, self) => {
 			return {
 				guard: live.derive([guard], ([value]) => value),
 				verify: async ({ guard: previous }) => previous === guard.value && approvedAudio(sources.value),
+				repository: live.derive([sources], ([list]) => audioSource(list)?.repository ?? ""),
 				allowed: live.derive([sources], ([list]) => approvedAudio(list)),
 			};
 		},

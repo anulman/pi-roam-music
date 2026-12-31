@@ -6,6 +6,9 @@ function sources(pin: typeof output | typeof provider, mode: string) {
 	const running = { kind: "git", url: pin.url, commit: pin.commit, ref: { kind: "commit" } };
 	const item = {
 		repository: pin.id,
+		source: `git:${pin.url.slice(8)}`,
+		shadows: [],
+		wanted: null,
 		admitted: true,
 		pinned: true,
 		case: "current",

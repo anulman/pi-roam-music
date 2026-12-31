@@ -1,21 +1,36 @@
 import type { SourcesListing } from "@earendil-works/pi-roam/v1/server";
-import { output } from "./output-pins.ts";
+import { isAudio, npmAudio, output } from "./output-pins.ts";
 
+export function audioSource(list: SourcesListing) {
+	if (list.kind !== "ready") return;
+	const matches = list.sources.filter((row) => isAudio(row.repository));
+	const row = matches[0];
+	if (
+		matches.length !== 1 ||
+		!row?.admitted ||
+		row.shadows.length ||
+		row.case !== "current" ||
+		row.state.kind !== "ready" ||
+		row.pending !== null ||
+		row.wanted !== null
+	)
+		return;
+	const artifact = row.running;
+	if (row.repository === npmAudio) {
+		if (artifact?.kind !== "npm" || artifact.name !== "pi-roam-audio" || row.source !== "npm:pi-roam-audio") return;
+		const patch = /^0\.10\.(0|[1-9]\d*)$/.exec(artifact.version);
+		return patch && Number.isSafeInteger(Number(patch[1])) ? row : undefined;
+	}
+	if (
+		row.pinned &&
+		row.source === "git:github.com/anulman/pi-roam-audio" &&
+		artifact?.kind === "git" &&
+		artifact.ref.kind === "commit" &&
+		artifact.url === "https://github.com/anulman/pi-roam-audio" &&
+		artifact.commit === output.commit
+	)
+		return row;
+}
 export function approvedAudio(list: SourcesListing) {
-	if (list.kind !== "ready") return false;
-	const { id, url, commit } = output;
-	const matches = list.sources.filter(({ repository }) => repository === id);
-	const source = matches[0];
-	return (
-		matches.length === 1 &&
-		source?.admitted === true &&
-		source.pinned &&
-		source.case === "current" &&
-		source.state.kind === "ready" &&
-		source.pending === null &&
-		source.running?.kind === "git" &&
-		source.running.ref.kind === "commit" &&
-		source.running.url === url &&
-		source.running.commit === commit
-	);
+	return !!audioSource(list);
 }
