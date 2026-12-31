@@ -14,7 +14,7 @@ const messages: Record<DeviceStatus, string> = {
 	busy: "Another change is in progress.",
 	failed: "Could not change the output. Use system controls.",
 };
-export function outputChoices(s: DeviceSnapshot) {
+function outputChoices(s: DeviceSnapshot) {
 	const label = s.outputBlocked ? "Choose a speaker" : s.currentOutput || "System default";
 	const options = s.canSelectOutput
 		? s.devices.filter(
@@ -57,7 +57,11 @@ export function OutputPicker({ devices }: { devices: DevicePort }) {
 		if (request.current === id) setNotice(messages[result]);
 	}
 	const canCheck = snapshot.status === "idle" && snapshot.route !== "none";
-	const selectable = snapshot.canPick || options.length > 0 || canCheck;
+	const selectable =
+		snapshot.canPick ||
+		options.length > 0 ||
+		canCheck ||
+		(snapshot.status === "loading" && snapshot.route !== "none");
 	const issue =
 		notice ||
 		(snapshot.outputBlocked

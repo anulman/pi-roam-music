@@ -197,6 +197,18 @@ test("Music sources, chat consent and player in Roam", { timeout: 180000 }, asyn
 			await wait(`document.querySelector('[data-music-popup]')`);
 			assert.equal(await b.evaluate(`!!document.querySelector('[data-music-popup] [role=switch]')`), false);
 		};
+		const settings = async () => {
+			assert.doesNotMatch(
+				await b.evaluate(`document.querySelector('[data-music-popup]').innerText`),
+				/Revoke|Music settings|Import private|Queue restored|No tracks in this session|remembered for/,
+			);
+			await b.click("[data-music-toggle]");
+			await wait(`!document.querySelector('[data-music-popup]')`);
+			await b.evaluate(
+				`(()=>{const url=new URL(location.href);url.searchParams.set('modal','pi.chrome.me/music');history.pushState({},'',url);dispatchEvent(new PopStateEvent('popstate'));})()`,
+			);
+			await wait(`document.querySelector('[data-music]')`);
+		};
 		const sourceOnly = async () => {
 			await wait(`document.querySelector('[data-music="player"]')`);
 			assert.equal(
@@ -232,14 +244,15 @@ test("Music sources, chat consent and player in Roam", { timeout: 180000 }, asyn
 		assert.equal(await b.evaluate(`document.querySelector('${rememberBox}').checked`), false);
 		await b.click(rememberBox);
 		await press("Allow library access", "[data-music-access]");
-		await wait(`document.body.innerText.includes('remembered here')`);
+		await wait(`document.body.innerText.includes('remembered for one chat')`);
 		assert.equal(await b.evaluate("window.sound"), 0);
 		await page.open(chat);
 		await openPlayer();
-		await wait(named("Revoke library access"));
+		await settings();
+		await wait(ui("Revoke library access"));
 		assert.equal(await b.evaluate("window.sound"), 0);
 		if (process.env.MUSIC_SHOTS) await b.screenshot(`${process.env.MUSIC_SHOTS}/remembered-access.png`);
-		await press("Revoke library access");
+		await press("Revoke library access", "[data-music]");
 		await wait(`!${named("Revoke library access")}`);
 		await page.open(path);
 		await wait(`document.querySelector('[data-music="player"]')`);
@@ -348,27 +361,27 @@ test("Music sources, chat consent and player in Roam", { timeout: 180000 }, asyn
 		await wait(`document.body.innerText.includes('done')`);
 		assert.equal(await b.evaluate("window.plays"), plays);
 		if (process.env.MUSIC_SHOTS) await b.screenshot(`${process.env.MUSIC_SHOTS}/agent.png`);
-		await b.click("[data-music-toggle]");
-		await press("Revoke library access");
+		await openPlayer();
 		await wait(`document.querySelector('[data-music-popup]')?.innerText.includes('Queue (3)')`);
 		assert.deepEqual(
 			await b.evaluate(
-				`Array.from(document.querySelectorAll('[data-music-popup] details div button'),b=>b.textContent)`,
+				`Array.from(document.querySelectorAll('[data-music-popup] [data-queue-row] > button:first-child'),b=>b.textContent)`,
 			),
 			["1. Silence two", "2. Silence one", "3. Unrelated"],
 		);
-		await wait(`!${named("Revoke library access")}`);
 		assert.equal(await b.evaluate(`!!${named("Play")}`), false);
 		assert.equal(
 			await b.evaluate(
-				`Array.from(document.querySelectorAll('[data-music-popup] details div button')).every(b=>b.disabled)`,
+				`Array.from(document.querySelectorAll('[data-music-popup] [data-queue-row] > button:first-child')).every(b=>b.disabled)`,
 			),
 			true,
 		);
 		await b.click("[data-music-popup] summary");
 		await press("Clear queue");
 		await wait(`!document.querySelector('[data-music-popup] details')`);
-		await press("Music settings");
+		await settings();
+		await press("Revoke library access", "[data-music]");
+		await wait(`!${ui("Revoke library access")}`);
 		await sourceOnly();
 		await press("Disconnect", "[data-music]");
 		await wait(`document.querySelector('[data-music="setup"]')`);

@@ -25,9 +25,9 @@ Developers who need a different player can [pair a custom driver in a private bu
 
 ## Choose an output
 
-With matching Audio installed, opening the music note checks available speakers. It doesn’t start playback or ask for microphone access. Expand **Audio output** to see the devices your browser exposes. During playback, choose an available speaker or use **Open system picker** if offered. **Requested** means the browser accepted the request, not that sound reached the device. If names are hidden or choices are disabled, use the system’s audio controls. You can always leave the output unchanged.
+Open the music note to check available speakers. This does not start playback or request microphone access. **Audio output** shows a speaker name only when the current renderer confirms a named destination. **System default** means the player has no verified name. It cannot tell you whether the system is using headphones. During playback, expand the row to choose a supported speaker or tap **Open system picker** where available. If your browser exposes neither, use the system’s audio controls. If restoring a previous speaker failed, select a speaker again and then press Play. Choosing a speaker never restarts playback.
 
-When you’ve allowed music access for this chat, you can ask for a **Play** button in the conversation. The button needs a nonempty, idle or paused queue and a tap in this tab. If you change the queue or revoke access, an old button can’t start a different selection.
+When you’ve allowed library access for this chat, you can ask for a **Play** button in the conversation. The button needs a nonempty, idle or paused queue and a tap in this tab. If you change the queue or revoke access, an old button can’t start a different selection.
 
 ## Try it
 
@@ -83,7 +83,7 @@ One remembered browser per person. Use a trusted, private browser profile. Pi's 
 
 ## Listen together
 
-Open the same Music panel from the music note or **Jukebox** in a session. When the session has tracks, use **Private queue** or **Session queue** to switch views while paused. All conversations in that session share one queue. **Replace session queue** or **Add to session queue** publishes the listed titles to everyone who can read it, not files, library access or private track IDs. Replacing a queue stops its listeners. Nothing starts just because you open or import a queue.
+Use the music note for playback. To import a private queue, open **Jukebox** in the session and expand **Import private queue**. When the session has tracks, use **Private queue** or **Session queue** to switch views while paused. All conversations in that session share one queue. **Replace session queue** or **Add to session queue** publishes the listed titles to everyone who can read it, not files, library access or private track IDs. Replacing a queue stops its listeners. Nothing starts just because you open or import a queue.
 
 **Shared titles stay on the Pi server** until you remove the entries, choose **Clear session queue** or delete the session. People who join later can see them too. Server administrators with database access can read these titles, and backups may retain old copies. The server remembers the order, selected occurrence and position, not your private track mappings, files or credentials. Clearing your private queue does not clear the session queue.
 
@@ -103,7 +103,7 @@ Music reads a short prefix of a local file. A server may need to send a range or
 
 There is only one player. If decoding or browser permission fails after Bravo takes over, Music won’t restart Alpha on its own. **Resume Alpha** rejoins at the current position if you still have access and the same recording is selected and still available. Otherwise, reopen Alpha to check the queue. During loading, the lock screen may show paused. Pause or Stop cancels startup if the OS delivers the action. Use **Pause here** in the panel if in doubt.
 
-To revoke temporary chat access, return to the music note in the chat where you granted it.
+Revoke temporary access in **Settings → Music** on the tab where you granted it, or on the original chat card.
 
 If all listeners disconnect, the clock freezes. After a brief interruption a previously playing tab may follow a new selection if access is still valid and that entry is already paired. Otherwise check your pairing and tap **Play here**. Reloading loses this tab's pairings. A shared queue is not a backup of your library.
 
@@ -150,7 +150,7 @@ If the page briefly loses its connection to Pi, track reads stop. Music can cont
 
 Remembered Dropbox playback needs the same uninterrupted library authorization, and an agent-started track also needs the same chat grant. Reconnecting never presses Play. On reconnect, Music rechecks remembered access before accepting new commands. A one-visit grant does not reconnect. If the player did not reply, the command may still have run. Check the current track and queue before asking again.
 
-Open the music note and select **Revoke library access** or **Revoke remembered library access**. Saved access can be revoked there even without a connected library. This ends sharing, agent control and agent-started playback. It does not disconnect Dropbox or erase the queue. To stop playback and clear the queue, disconnect. Revoke cannot remove messages already sent. If revocation cannot be confirmed, close other tabs and check the connection to Pi.
+Open **Settings → Music** and select **Revoke library access** or **Revoke remembered library access**. Saved access can be revoked there even without a connected library. This ends sharing, agent control and agent-started playback. It does not disconnect Dropbox or erase the queue. To stop playback and clear the queue, disconnect. Revoke cannot remove messages already sent. If revocation cannot be confirmed, close other tabs and check the connection to Pi.
 
 Ask by text or voice for a uniquely named track, a filtered album in track order, or queue changes. An accepted playback command means the browser player agreed to act, not that sound reached your device. If the player refuses a command, check the music note on the listening device. No second microphone or transcript inspection. There is no cumulative search or queue allowance. Each response shows at most 20 tracks. Ask for specific music, not a library inventory. Music keeps temporary IDs for the 1,000 most recently shown tracks. Older IDs expire, as do all IDs on reconnect. An expired ID cannot target another track.
 

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Music settings now manage sources only. Use the music note for playback and revocation. Ask for music access in chat to approve a one-visit or eligible remembered grant on an inline card.
+Use the music note for playback and output selection. Import private queues from the full **Jukebox** panel. Manage sources and revoke library access in **Settings → Music**. The original chat card still supports revocation.
 
 **Privacy change:** Lock screen controls and track details, speech ducking and Voice output preparation are automatic where supported, even if previously set to Off. Track details may be visible on locked devices and connected displays. This does not grant chat access or start a queue.
 

@@ -38,7 +38,7 @@ export class AccessPanel {
 		};
 	};
 	read = () => (this.#views.size === 1 ? this.#views.values().next().value : undefined);
-	binding = () => Array.from(this.#views).find((view) => view.bound);
+	binding = () => Array.from(this.#views).find((view) => view.bound) ?? this.read();
 	show(view: View) {
 		this.#views.add(view);
 		for (const fn of this.#listeners) fn();
