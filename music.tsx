@@ -147,8 +147,8 @@ function Controls({ player }: { player: Player }) {
 	);
 }
 
-type PanelProps = { player: Player; person: string; session?: SessionId; children: ReactNode };
-function PrivateQueue({ player }: { player: Player }) {
+type PanelProps = { player: Player; person: string; session?: SessionId; children?: ReactNode };
+function PrivateQueue({ player, compact }: { player: Player; compact: boolean }) {
 	const { entries, revision } = player.queue;
 	const count = entries.length;
 	const list = useRef<HTMLDivElement>(null);
@@ -208,7 +208,9 @@ function PrivateQueue({ player }: { player: Player }) {
 					</button>
 				</details>
 			)}
-			{player.queueMessage && <small data-queue-status>{player.queueMessage}</small>}
+			{(!compact || player.queueWarning) && player.queueMessage && (
+				<small data-queue-status>{player.queueMessage}</small>
+			)}
 		</>
 	);
 }
@@ -216,17 +218,24 @@ export function MusicPanel({ player, person, session, children, close }: PanelPr
 	useSyncExternalStore(player.subscribe, player.snapshot);
 	if (player.library && !player.belongsTo(person)) return null;
 	const devices = player.devices();
-	const personal = !player.listener && <PrivateQueue player={player} />;
+	const compact = !!close;
+	const personal = !player.listener && <PrivateQueue player={player} compact={compact} />;
 	return (
 		<section data-music-panel="" className={styles.player}>
 			{session ? (
-				<JukeboxPanel key={`${person}:${session}`} player={player} person={person} session={session}>
+				<JukeboxPanel
+					compact={compact}
+					key={`${person}:${session}`}
+					player={player}
+					person={person}
+					session={session}
+				>
 					{personal}
 				</JukeboxPanel>
 			) : (
 				personal
 			)}
-			<div className={styles.utilities}>
+			{(!compact || !player.library) && (
 				<button
 					className={player.library ? undefined : styles.primary}
 					type="button"
@@ -237,8 +246,8 @@ export function MusicPanel({ player, person, session, children, close }: PanelPr
 				>
 					{player.library ? "Music settings" : "Connect library"}
 				</button>
-				{devices && <OutputPicker devices={devices} />}
-			</div>
+			)}
+			{devices && <OutputPicker devices={devices} />}
 			<div className={styles.access}>{children}</div>
 		</section>
 	);
@@ -309,7 +318,13 @@ export function Mini({
 						{preview ? (
 							<>
 								<Popover.Title>{status ?? `Music · ${state}`}</Popover.Title>
-								<button type="button" onClick={() => expand(true)}>
+								<button
+									type="button"
+									onClick={(e) => {
+										if (e.nativeEvent.isTrusted) void player.devices()?.prepare(e.nativeEvent);
+										expand(true);
+									}}
+								>
 									Open player
 								</button>
 							</>
@@ -327,7 +342,17 @@ export function Mini({
 	return titleBar ? <TitleBarItem>{note}</TitleBarItem> : note;
 }
 
-export function Music({ player, person, providers }: { player: Player; person: string; providers: Provider[] }) {
+export function Music({
+	player,
+	person,
+	providers,
+	children,
+}: {
+	player: Player;
+	person: string;
+	providers: Provider[];
+	children?: ReactNode;
+}) {
 	useSyncExternalStore(player.subscribe, player.snapshot);
 
 	const state = useContext(RememberContext);
@@ -403,6 +428,7 @@ export function Music({ player, person, providers }: { player: Player; person: s
 					</div>
 				</section>
 			)}
+			{children}
 		</div>
 	);
 }

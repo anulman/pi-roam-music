@@ -165,7 +165,7 @@ function Clock({
 		</Timeline>
 	);
 }
-type Panel = { player: Player; session: SessionId; person: string; children: ReactNode };
+type Panel = { compact: boolean; player: Player; session: SessionId; person: string; children: ReactNode };
 export function JukeboxPanel(props: Panel) {
 	const active = props.player.listener?.session;
 	if (!active || active === props.session) return <QueuePanel {...props} />;
@@ -209,6 +209,7 @@ function OtherSession({ active, ...props }: Panel & { active: SessionId }) {
 	);
 }
 function QueuePanel({
+	compact,
 	player,
 	session,
 	person,
@@ -551,15 +552,15 @@ function QueuePanel({
 					{!library ? (
 						<Sleeve title="No tracks yet" detail="Connect your library to start a queue." status="Session" />
 					) : (
-						<small>No tracks in this session yet.</small>
+						!compact && <small>No tracks in this session yet.</small>
 					)}
 					{pause}
 				</>
 			)}
-			{manage && library && entries.length > 100 && (
+			{!compact && manage && library && entries.length > 100 && (
 				<small>Session queues take up to 100 tracks. Shorten your private queue to import it.</small>
 			)}
-			{manage && library && entries.length > 0 && entries.length <= 100 && (
+			{!compact && manage && library && entries.length > 0 && entries.length <= 100 && (
 				<details data-import="">
 					<summary>Import private queue</summary>
 					<small>These titles stay visible to current and future session members until removed or cleared.</small>

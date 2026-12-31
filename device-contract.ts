@@ -19,6 +19,7 @@ export type DeviceRow = {
 	kind: DeviceKind;
 	active: boolean;
 	requested: boolean;
+	systemDefault?: boolean;
 };
 export type VoicePhase = "stopped" | "starting" | "active" | "stopping" | "reconnecting";
 export type DeviceSnapshot = {
@@ -29,6 +30,7 @@ export type DeviceSnapshot = {
 	canPick: boolean;
 	canSelectOutput: boolean;
 	outputBlocked?: boolean;
+	currentOutput?: string;
 	canSelectInput: boolean;
 	canStartVoice: boolean;
 	canPlay: boolean;

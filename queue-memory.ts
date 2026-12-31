@@ -54,11 +54,11 @@ export class QueueJournal {
 	#revision: number;
 	#seconds: number;
 	#store: QueueStore;
-	#notify: (message: string) => void;
+	#notify: (message: string, warning?: boolean) => void;
 	#next?: SavedQueue;
 	#writing = false;
 	#failed = false;
-	constructor(store: QueueStore, queue: Queue, seconds: number, notify: (message: string) => void) {
+	constructor(store: QueueStore, queue: Queue, seconds: number, notify: (message: string, warning?: boolean) => void) {
 		this.#store = store;
 		this.#resume = store.initial?.resume;
 		this.#revision = queue.revision;
@@ -99,7 +99,7 @@ export class QueueJournal {
 		} catch {
 			this.#next = undefined;
 			this.#failed = true;
-			this.#notify("Cannot save tracks without stable identities.");
+			this.#notify("Cannot save tracks without stable identities.", true);
 			return;
 		}
 		this.#notify("Saving queue…");
@@ -115,6 +115,7 @@ export class QueueJournal {
 					this.#failed = true;
 					this.#notify(
 						"Queue changed in another tab. Changes here are not saved. Reload to use the latest queue.",
+						true,
 					);
 					return;
 				}
@@ -123,7 +124,7 @@ export class QueueJournal {
 			}
 		} catch {
 			this.#failed = true;
-			this.#notify("Could not save queue. Check browser storage.");
+			this.#notify("Could not save queue. Check browser storage.", true);
 		} finally {
 			this.#writing = false;
 		}

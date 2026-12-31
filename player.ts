@@ -39,6 +39,7 @@ export class Player {
 	library?: Library;
 	queue = new Queue();
 	queueMessage = "";
+	queueWarning = false;
 
 	readonly speech = new SpeechPolicy(() => {
 		this.#configure();
@@ -745,15 +746,22 @@ export class Player {
 
 					this.#seconds = saved.seconds;
 				}
-				const journal: QueueJournal = new QueueJournal(store, this.queue, this.#seconds, (message) => {
-					if (this.#journal !== journal) return;
-					this.queueMessage = message;
-					this.#notify();
-				});
+				const journal: QueueJournal = new QueueJournal(
+					store,
+					this.queue,
+					this.#seconds,
+					(message, warning = false) => {
+						if (this.#journal !== journal) return;
+						this.queueWarning = warning;
+						this.queueMessage = message;
+						this.#notify();
+					},
+				);
 				this.#journal = journal;
 				this.queueMessage = saved ? `Queue restored${this.#seconds ? ` · ${this.#seconds}s` : ""}.` : "";
 				if (saved?.missing) journal.checkpoint(this.queue, this.#seconds, true);
 			} catch {
+				this.queueWarning = true;
 				this.queueMessage = "Queue storage unavailable. Changes are for this visit only.";
 			}
 		}
@@ -801,6 +809,7 @@ export class Player {
 	disconnect = () => {
 		this.checkpoint();
 		this.#journal = undefined;
+		this.queueWarning = false;
 		this.queueMessage = "";
 		this.#seconds = 0;
 		this.#generation++;

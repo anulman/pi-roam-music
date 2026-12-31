@@ -24,7 +24,15 @@ import { libraryId } from "./commands/consent.ts";
 import { installJukeboxCard } from "./commands/jukebox-action.tsx";
 import { useHasSavedAccess } from "./commands/saved.tsx";
 import { installLocalControls } from "./commands/transport-card.tsx";
-import { AccessPanel, AccessStatus, CommandControls, installAccessCard, remount } from "./commands/web.tsx";
+import {
+	AccessIssue,
+	AccessPanel,
+	AccessSettings,
+	AccessStatus,
+	CommandControls,
+	installAccessCard,
+	remount,
+} from "./commands/web.tsx";
 import { inspect } from "./debug-web.ts";
 import type { VoiceActivity } from "./duck.ts";
 import { Playback } from "./jukebox.tsx";
@@ -84,9 +92,7 @@ export default defineFacet((host, self) => {
 
 	function AccessHint({ person }: { person: string }) {
 		const connected = useSyncExternalStore(player.subscribe, () => player.belongsTo(person));
-		return connected ? (
-			<small>To revoke temporary library access, open the music note in the chat where you granted it.</small>
-		) : null;
+		return connected ? <small>Manage library access in Settings → Music.</small> : null;
 	}
 	const panel = new AccessPanel();
 	installAccessCard(self, panel);
@@ -120,10 +126,7 @@ export default defineFacet((host, self) => {
 				visible={(plain && !!viewed) || !!status}
 				titleBar
 				status={status}
-			>
-				<AccessStatus panel={panel} person={person} session={session} />
-				<AccessHint person={person} />
-			</Mini>
+			/>
 		);
 	});
 	self.contribute(SessionParts, [
@@ -257,7 +260,9 @@ export default defineFacet((host, self) => {
 		const state = useMemory(memory, person);
 		return (
 			<RememberContext.Provider value={state}>
-				<Music player={player} person={person} providers={providers} />
+				<Music player={player} person={person} providers={providers}>
+					<AccessSettings panel={panel} person={person} />
+				</Music>
 			</RememberContext.Provider>
 		);
 	}
@@ -277,7 +282,14 @@ export default defineFacet((host, self) => {
 		return (
 			<>
 				<Mini player={player} person={person} session={where.session} icon={<Note />} visible={visible}>
-					<AccessStatus panel={panel} person={person} session={where.session} conversation={where.conversation} />
+					{where.session && where.conversation !== undefined && (
+						<AccessIssue
+							panel={panel}
+							person={person}
+							session={where.session}
+							conversation={where.conversation}
+						/>
+					)}
 				</Mini>
 				{connected && where.session && where.conversation !== undefined && (
 					<LocalReceiver person={person} session={where.session} conversation={where.conversation} />

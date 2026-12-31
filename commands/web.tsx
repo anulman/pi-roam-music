@@ -24,6 +24,8 @@ const slot = pairingSlot();
 type View = Pick<Props, "session" | "conversation" | "person"> & {
 	card?: string;
 	status: ReactNode;
+	issue: string;
+	bound: boolean;
 	prompt: ReactNode;
 };
 export class AccessPanel {
@@ -36,6 +38,7 @@ export class AccessPanel {
 		};
 	};
 	read = () => (this.#views.size === 1 ? this.#views.values().next().value : undefined);
+	binding = () => Array.from(this.#views).find((view) => view.bound);
 	show(view: View) {
 		this.#views.add(view);
 		for (const fn of this.#listeners) fn();
@@ -44,6 +47,21 @@ export class AccessPanel {
 			for (const fn of this.#listeners) fn();
 		};
 	}
+}
+export function AccessSettings({ person, panel }: Pick<Props, "person" | "panel">) {
+	const current = useSyncExternalStore(panel.subscribe, panel.binding);
+	return current?.person === person ? current.status : <ForgetAccess person={person} />;
+}
+export function AccessIssue({
+	person,
+	panel,
+	session,
+	conversation,
+}: Pick<Props, "person" | "panel" | "session" | "conversation">) {
+	const view = useSyncExternalStore(panel.subscribe, panel.read);
+	return view?.person === person && view.session === session && view.conversation === conversation && view.issue ? (
+		<output>{view.issue}</output>
+	) : null;
 }
 export function AccessStatus({
 	panel,
@@ -429,8 +447,8 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 						{!paired
 							? "Connecting…"
 							: binding.intent === "once"
-								? "This chat can control playback, edit your queue and search your library for this visit."
-								: "Playback control, queue editing and library search remembered for this chat."}
+								? "One chat can control playback, edit your queue and search your library for this visit."
+								: "Playback control, queue editing and library search remembered for one chat."}
 					</small>
 				</>
 			) : (
@@ -451,7 +469,9 @@ function Pair(props: Props & { epoch: number; remembered: { current: Confirmed |
 			{paired && <small>Reply in chat to continue.</small>}
 		</>
 	);
-	useLayoutEffect(() => props.panel.show({ person, session, conversation, card, status, prompt }));
+	useLayoutEffect(() =>
+		props.panel.show({ person, session, conversation, card, status, prompt, issue: error || note, bound: !!binding }),
+	);
 	return null;
 }
 function Prompt({
