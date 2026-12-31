@@ -22,6 +22,7 @@ import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { approvedAudio } from "../audio-source.ts";
 import { declare } from "../debug-server.ts";
 import { allowProviders } from "../http.ts";
+import { serveLibraries } from "../library-server.ts";
 import { serveOrigin } from "../origin-server.ts";
 import { AudioSource } from "../output-registry.ts";
 import { music, remembered } from "../plugin.ts";
@@ -110,6 +111,7 @@ export default defineFacet((host, self) => {
 	declare(host, self);
 	self.contribute(Preferences, [remembered]);
 	allowProviders(host);
+	serveLibraries(host, self);
 	host.serve(
 		AudioSource,
 		(_params, who, _access, live) => {
