@@ -25,7 +25,8 @@ test("both reviewed Git revisions need a unique current immutable Audio source",
 			pinned: true,
 			running,
 		};
-		const allowed = (...sources: unknown[]) => approvedAudio({ kind: "ready", sources } as SourcesListing);
+		const allowed = (...sources: unknown[]) =>
+			approvedAudio({ kind: "ready", sources, updateChecks: null } as SourcesListing);
 		assert(allowed(row));
 		assert(!allowed(row, row));
 		for (const change of [
