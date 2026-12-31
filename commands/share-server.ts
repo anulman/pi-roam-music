@@ -89,15 +89,7 @@ export function serveShares(host: FacetHost<PiRoamPrincipal>, self: FacetSelf) {
 		if (!valid() || !source.accepts(t, who.signIn)) return error(403);
 		if (write) {
 			if (request.headers.has("range") || request.headers.get("content-length") !== String(count)) return error(400);
-			const bytes = new Uint8Array(count);
-			let offset = 0;
-			for await (const part of request.body(count)) {
-				if (!valid() || !source.accepts(t, who.signIn)) return error(403);
-				bytes.set(part, offset);
-				offset += part.length;
-			}
-			if (offset !== count || !valid() || !source.accepts(t, who.signIn)) return error(403);
-			source.supply(start, bytes);
+			if (!(await source.receive(t, request.body(count), valid))) return error(403);
 			return { kind: "json", value: {}, headers };
 		}
 		if (request.headers.get("range") !== `bytes=${start}-${start + count - 1}`) return error(416);

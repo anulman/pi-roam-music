@@ -26,6 +26,7 @@ export class Source {
 	readonly cache = new Map<number, Uint8Array>();
 	readonly requests = new Map<number, Demand>();
 	readonly readers = new Set<Reader>();
+	readonly uploads = new Map<string, () => void>();
 	readonly #timer: ReturnType<typeof setTimeout>;
 	readonly #notify: () => void;
 	constructor(session: SessionId, recording: Publish, owner: Sender, notify: () => void, end: () => void) {
@@ -42,6 +43,7 @@ export class Source {
 		clearTimeout(this.#timer);
 		this.cache.clear();
 		this.requests.clear();
+		for (const cancel of this.uploads.values()) cancel();
 		this.recheck();
 		this.owner.demand([]);
 		this.owner.release();
@@ -60,6 +62,37 @@ export class Source {
 		const page = this.requests.get(start);
 		return signIn === this.owner.signIn && page !== undefined && page.request === request && page.count === count;
 	}
+	async receive({ request, start, count }: Transfer, body: AsyncIterable<Uint8Array>, valid: () => boolean) {
+		if (!request || this.uploads.has(request)) return false;
+		const canceled = Promise.withResolvers<false>();
+		const cancel = () => canceled.resolve(false);
+		this.uploads.set(request, cancel);
+		const timer = setTimeout(cancel, readWait);
+		let bytes: Uint8Array | undefined = new Uint8Array(count);
+		const read = async () => {
+			let offset = 0;
+			for await (const part of body) {
+				if (!bytes || !valid()) return false;
+				bytes.set(part, offset);
+				offset += part.length;
+			}
+			return offset === count;
+		};
+		try {
+			if (
+				!(await Promise.race([read(), canceled.promise])) ||
+				!valid() ||
+				this.requests.get(start)?.request !== request
+			)
+				return false;
+			this.supply(start, bytes);
+			return true;
+		} finally {
+			bytes = undefined;
+			clearTimeout(timer);
+			this.uploads.delete(request);
+		}
+	}
 	supply(start: number, bytes: Uint8Array) {
 		this.requests.delete(start);
 		this.cache.set(start, bytes);
@@ -71,6 +104,7 @@ export class Source {
 		let changed = false;
 		for (const key of this.requests.keys()) {
 			if ([...this.readers].some((r) => r.missing.has(key))) continue;
+			this.uploads.get(this.requests.get(key)!.request)?.();
 			this.requests.delete(key);
 			changed = true;
 		}
