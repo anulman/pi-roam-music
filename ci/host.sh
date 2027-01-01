@@ -2,9 +2,15 @@
 # From a fresh workspace, build the real Pi Roam SDK and CLI used by the suites.
 set -euo pipefail
 case ${1:-} in
-  stock) ;;
-  target) echo 'Target host has no public source pin. Cannot substitute stock.' >&2; exit 1 ;;
-  *) echo 'Usage: bash ci/host.sh stock' >&2; exit 2 ;;
+  stock)
+    repository=https://github.com/earendil-works/pi.git
+    commit=145f6b3a1f9239e82e587ad60a17290227ae1b55
+    tree=c7f3243975e004348e8e9e9fb9fa6f6084110c14 ;;
+  target)
+    repository=https://github.com/anulman/pi.git
+    commit=c316cd38711c26c3ab8579c9030774b47941379f
+    tree=12086c37a5b02e98c4f21f5054e5b9f76c3fbcf6 ;;
+  *) echo 'Usage: bash ci/host.sh stock|target' >&2; exit 2 ;;
 esac
 [[ $(node -v) == v26.15.1 ]]
 [[ ! -e node_modules && ! -L node_modules ]]
@@ -12,9 +18,9 @@ mkdir host
 (
   cd host
   git init -q
-  git fetch -q --depth=1 --no-tags https://github.com/earendil-works/pi.git refs/tags/v1.12.0
-  [[ $(git rev-parse 'FETCH_HEAD^{commit}') == 145f6b3a1f9239e82e587ad60a17290227ae1b55 ]]
-  [[ $(git rev-parse 'FETCH_HEAD^{tree}') == c7f3243975e004348e8e9e9fb9fa6f6084110c14 ]]
+  git fetch -q --depth=1 --no-tags "$repository" "$commit"
+  [[ $(git rev-parse 'FETCH_HEAD^{commit}') == "$commit" ]]
+  [[ $(git rev-parse 'FETCH_HEAD^{tree}') == "$tree" ]]
   git checkout -q --detach FETCH_HEAD
   npm ci --ignore-scripts --no-audit --no-fund
 

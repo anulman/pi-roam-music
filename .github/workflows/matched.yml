@@ -15,8 +15,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  stock:
-    name: Stock Pi Roam 1.12.0
+  integration:
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [stock, target]
+    name: Pi Roam ${{ matrix.host }}
+    env:
+      HOST_LANE: ${{ matrix.host }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -31,23 +37,29 @@ jobs:
           cache-dependency-path: |
             ci/host.sh
             ci/tools/package-lock.json
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.5.0'
       - name: Verify matched Git sources and reject mixed adapters
         run: node ci/sources.mjs
-      - name: Build pinned stock host
-        run: bash ci/host.sh stock
-      - name: Install locked test tools and Chromium
+      - name: Build pinned host
+        run: bash ci/host.sh "$HOST_LANE"
+      - name: Install locked test tools
         id: setup
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/browsers
+        timeout-minutes: 2
         run: bash ci/setup.sh
       - name: Plugin contracts and TypeScript (Devices stock gap tracked separately)
-        run: bash ci/plugins.sh stock checks
-      - name: Chord, admission and browser
+        run: bash ci/plugins.sh "$HOST_LANE" checks
+      - name: Chrome for Testing 145.0.7632.6
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: bash ci/harness/run.sh "$PWD" "$PWD/host" stock
-      - name: All four stock test suites
+        id: browser
+        run: bash ci/chrome.sh
+      - name: Chord, handback, manager, browser and recorder
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        run: bash ci/harness/run.sh "$PWD" "$PWD/host" "$HOST_LANE"
+      - name: All four test suites
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: bash ci/plugins.sh stock tests
+        run: bash ci/plugins.sh "$HOST_LANE" tests
       - name: Seeded Audio and Music model tests
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: bash ci/plugins.sh stock tears
+        run: bash ci/plugins.sh "$HOST_LANE" tears

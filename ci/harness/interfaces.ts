@@ -12,7 +12,7 @@ port satisfies DriverPort;
 type Assert<T extends true> = T;
 type Equivalent<X, Y> = [X, Y] extends [Y, X] ? true : false;
 export type Contracts = [
-  Assert<Equivalent<Driver.DuplexDriver, Speech.DuplexDriver>>,
-  Assert<Equivalent<Driver.DuplexCommand, Speech.DuplexCommand>>,
-  Assert<Equivalent<Driver.DuplexEvent, Speech.DuplexEvent>>,
+	Assert<Equivalent<Driver.DuplexDriver, Speech.DuplexDriver>>,
+	Assert<Equivalent<Driver.DuplexCommand, Speech.DuplexCommand>>,
+	Assert<Equivalent<Driver.DuplexEvent, Speech.DuplexEvent>>,
 ];

@@ -1,8 +1,13 @@
 {
-  "compilerOptions": {
-    "target": "esnext", "module": "esnext", "moduleResolution": "bundler",
-    "types": [], "strict": true, "noEmit": true, "skipLibCheck": true,
-    "allowImportingTsExtensions": true
-  },
-  "files": ["interfaces.ts"]
+	"compilerOptions": {
+		"target": "esnext",
+		"module": "esnext",
+		"moduleResolution": "bundler",
+		"types": [],
+		"strict": true,
+		"noEmit": true,
+		"skipLibCheck": true,
+		"allowImportingTsExtensions": true
+	},
+	"files": ["interfaces.ts"]
 }
