@@ -38,9 +38,11 @@ These published revisions work together and predate the background changes descr
 
 ### Package compatibility in this build
 
-These are source expressions for the new release, **not a publication announcement**. Check availability and the final Git pins in the release notes before switching. Do not combine the earlier public recipe with these packages.
+**Recovery candidate:** Test this Git build with [Audio](https://github.com/anulman/pi-roam-audio/commit/aeca8de45fba4cd54cee17b8521c598b1df4a02d) and [Voice](https://github.com/anulman/pi-roam-voice/commit/4dd96bf8576c78cb4ab392a22091ff9e528862a6) together. The npm packages below do not include these changes. Both earlier pairs remain supported.
 
-| Plugin | npm source | Git alternative for this build |
+These are source expressions for the earlier release, **not a publication announcement**. Check availability and the final Git pins in the release notes before switching. Do not combine the earlier public recipe with these packages.
+
+| Plugin | npm source | Git alternative for the earlier release |
 | --- | --- | --- |
 | Audio | `npm:pi-roam-audio@^0.10.1` | `https://github.com/anulman/pi-roam-audio@f4e9bac7f928b3923b041078f13ee6dd0be7b796` |
 | Voice (optional) | None | `https://github.com/anulman/pi-roam-voice@49a0a6ed735b0d79e64af597ae4ad8af9ded7e51` |
