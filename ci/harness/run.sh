@@ -12,7 +12,7 @@ register=(--conditions=source --import @earendil-works/pi-roam/v1/testing/regist
 set -x
 node_modules/.bin/tsc -p ci/harness/tsconfig.json
 node "${register[@]}" --test --test-force-exit ci/harness/routes.mjs
-node --conditions=source --test --test-force-exit ci/harness/handback.mjs
+node --conditions=source --test --test-force-exit ci/harness/handback.mjs ci/harness/continuity.mjs
 node ci/harness/captions.mjs
 (cd audio; node test/browser-mixer.mjs; node test/browser-stream.mjs)
 (cd music; PI_ROAM_BROWSER_TESTS=1 node "${register[@]}" --test --test-force-exit test/page.mjs)

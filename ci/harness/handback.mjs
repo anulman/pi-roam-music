@@ -1,29 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as tick } from "node:timers/promises";
-import { registerHooks } from "node:module";
-// Prepare a top-level inline player before the test fixture starts speech.
-const fixture = new URL(
-	"../../audio/test/interruption-fixture.mjs",
-	import.meta.url,
-);
-const hooks = registerHooks({
-	load(url, context, next) {
-		const result = next(url, context);
-		if (url !== fixture.href) return result;
-		const original = result.source.toString();
-		const source = original
-			.replace("startMuted = true)", "startMuted = true, initialize)")
-			.replace(
-				"const system = voiceSystem",
-				"initialize(f); const system = voiceSystem",
-			)
-			.replace('f.visibility("hidden");', "");
-		return { ...result, source };
-	},
-});
-const { muted } = await import(fixture);
-hooks.deregister();
+import { muted } from "../../audio/test/interruption-fixture.mjs";
 import { Playlist } from "../../audio/mse.ts";
 import { Player } from "../../music/player.ts";
 
@@ -35,7 +13,7 @@ async function setup(t, headset) {
 		file: { size: 8192, read: async (_, n) => new Uint8Array(n) },
 	}));
 	const p = new Player();
-	const f = await muted("voice", headset, true, (f) => {
+	const initialize = (f) => {
 		const view = f.el.ownerDocument.defaultView;
 		Object.assign(window, {
 			navigator,
@@ -54,7 +32,8 @@ async function setup(t, headset) {
 		p.connect("test", { name: "Memory", ranges: true, tracks }, p.generation);
 		p.bindPort("test", () => f.client);
 		p.confirmAccess(p.epoch(), {});
-	});
+	};
+	const f = await muted("voice", headset, true, { visible: true, initialize });
 	t.after(f.close);
 	navigator.userActivation.isActive = false;
 	const cmd = (cmd, params = {}) => p.control({ cmd, ...params }, true);
@@ -163,7 +142,9 @@ for (const headset of [false, true]) {
 				assert.ok(f.el.loop && !f.el.paused);
 				f.visibility("visible");
 				await tick(35);
-				assert.ok(!f.el.loop || f.el.paused);
+				assert.ok(f.el.loop && !f.el.paused);
+				f.voice.abort();
+				assert.ok(!f.el.loop && f.el.paused);
 			}
 			staysMuted(f);
 		});
