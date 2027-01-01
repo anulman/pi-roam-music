@@ -1,0 +1,53 @@
+name: Matched plugins
+
+on:
+  pull_request:
+    paths:
+      - ci/**
+      - .github/workflows/matched.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matched-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  stock:
+    name: Stock Pi Roam 1.12.0
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.1'
+          cache: npm
+          cache-dependency-path: |
+            ci/host.sh
+            ci/tools/package-lock.json
+      - name: Verify matched Git sources and reject mixed adapters
+        run: node ci/sources.mjs
+      - name: Build pinned stock host
+        run: bash ci/host.sh stock
+      - name: Install locked test tools and Chromium
+        id: setup
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/browsers
+        run: bash ci/setup.sh
+      - name: Plugin contracts and TypeScript (Devices stock gap tracked separately)
+        run: bash ci/plugins.sh stock checks
+      - name: Chord, admission and browser
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bash ci/harness/run.sh "$PWD" "$PWD/host" stock
+      - name: All four stock test suites
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bash ci/plugins.sh stock tests
+      - name: Seeded Audio and Music model tests
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bash ci/plugins.sh stock tears
