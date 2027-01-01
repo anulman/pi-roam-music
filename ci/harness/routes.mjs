@@ -49,8 +49,12 @@ test("actual pins identify current inputs and only complete generations work", (
 	assert.equal(head("voice"), provider.commit);
 	assert.equal(head("audio"), outputRevision);
 	assert.equal(outputRevision, output.commit);
-	for (const engine of [key.audio, output.commit]) {
-		for (const speaker of [key.provider, provider]) {
+	assert.equal(key.recovery.audio, output.commit);
+	assert.equal(key.recovery.provider, provider);
+	const generations = [key, key.current, key.recovery];
+	for (const generation of generations) {
+		const engine = generation.audio;
+		for (const { provider: speaker } of generations) {
 			const pair = [{ ...audio, commit: engine }, git(speaker), music];
 			const ok = policy.compatible(
 				pair,
@@ -59,7 +63,7 @@ test("actual pins identify current inputs and only complete generations work", (
 				marker(engine),
 				key,
 			);
-			assert.equal(ok, (engine === output.commit) === (speaker === provider));
+			assert.equal(ok, speaker === generation.provider);
 		}
 	}
 });
