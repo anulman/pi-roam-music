@@ -1,0 +1,65 @@
+name: Matched plugins
+
+on:
+  pull_request:
+    paths:
+      - ci/**
+      - .github/workflows/matched.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matched-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [stock, target]
+    name: Pi Roam ${{ matrix.host }}
+    env:
+      HOST_LANE: ${{ matrix.host }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.1'
+          cache: npm
+          cache-dependency-path: |
+            ci/host.sh
+            ci/tools/package-lock.json
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.5.0'
+      - name: Verify matched Git sources and reject mixed adapters
+        run: node ci/sources.mjs
+      - name: Build pinned host
+        run: bash ci/host.sh "$HOST_LANE"
+      - name: Install locked test tools
+        id: setup
+        timeout-minutes: 2
+        run: bash ci/setup.sh
+      - name: Plugin contracts and TypeScript (Devices stock gap tracked separately)
+        run: bash ci/plugins.sh "$HOST_LANE" checks
+      - name: Chrome for Testing 145.0.7632.6
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        id: browser
+        run: bash ci/chrome.sh
+      - name: Chord, handback, manager, browser and recorder
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        run: bash ci/harness/run.sh "$PWD" "$PWD/host" "$HOST_LANE"
+      - name: All four test suites
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bash ci/plugins.sh "$HOST_LANE" tests
+      - name: Seeded Audio and Music model tests
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bash ci/plugins.sh "$HOST_LANE" tears
